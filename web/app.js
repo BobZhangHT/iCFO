@@ -2,7 +2,7 @@
 const E=window.ICFOEngine, $=id=>document.getElementById(id);
 const presets=[
   ['Eribulin',['0.7','1.0','1.4','2.0'],[0,0,0,1],[0,3,0,7],[0,0,0,3],[3,3,3,3],3,[.05,.12,.30,.75]],
-  ['Edotecarin',['8','11','13','15'],[0,0,1,4],[3,6,9,9],[0,1,0,1],[3,6,3,3],3,[.03,.11,.14,.33]],
+  ['Edotecarin',['8','11','13','15'],[0,0,1,4],[3,6,9,9],[0,1,0,0],[3,6,3,3],3,[.03,.11,.14,.33]],
   ['S1',['d1','d2','d3','d4','d5'],[0,1,4,3,2],[6,9,12,6,3],[0,0,1,0,0],[3,3,3,0,0],2,[.05,.15,.30,.45,.60]]
 ];
 const curves=[
@@ -28,6 +28,8 @@ const fmt=(v,d=3)=>v==null?'—':v.toFixed(d);
 const blue='#0072b2',teal='#00867b',red='#bf492d',slate='#74899c',gold='#b2720b';
 let version=0,summary='',protocol='';
 let cohortLog=[];
+// The visible suffix includes permanent iCFO exclusions. Only manual ones apply to both designs.
+let manualCut=Infinity;
 const trialName=()=>$('trialName').value?.trim()||'Untitled trial';
 const slug=()=>trialName().toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'-').replace(/^-|-$/g,'')||'trial';
 function load() {
@@ -53,7 +55,7 @@ function load() {
     cohortLog:[]
   });
 }
-function restore({trialName,params,doses,simulation,cohortLog:log}) {
+function restore({trialName,params,doses,simulation,cohortLog:log,manualCut:savedCut}) {
   $('trialName').value=trialName;
   for(const [id] of parameters) $(id).value=params[id];
   $('mode').value=params.borrowingMode;
@@ -71,6 +73,12 @@ function restore({trialName,params,doses,simulation,cohortLog:log}) {
   for(const {name,p,target} of simulation.scenarios) addScenario(name,p,target);
   $('trialSeed').value=simulation.trialSeed??simulation.seed;
   cohortLog=log;
+  // Older v1 files retain the pre-recording cutoff in the undo history.
+  let cut=savedCut??cutoff(doses.map(d=>d.eliminated));
+  if(savedCut===undefined) {
+    for(let i=log.length-1;i>=0 && log[i].before?.afterCut===cut;i--) cut=log[i].before.cut;
+  }
+  manualCut=cut<doses.length?cut:Infinity;
   $('logN').value=3;
   $('logDlt').value=0;
   refresh();
@@ -90,6 +98,7 @@ function serializeTrial() {
     doses:labels.map((label,i)=>({label,hx:hx[i],hm:hm[i],x:x[i],m:m[i],eliminated:mask[i],current:c===i})),
     simulation:{...dimensions(),seed:number($('seed')),reps:+$('reps').value,includeLocal:$('local').checked,
       scenarios,trialSeed:number($('trialSeed')),trialScenario:$('trialScenario').selectedIndex},cohortLog};
+  if(cutoff(mask)<Math.min(manualCut,mask.length)) state.manualCut=Math.min(manualCut,mask.length);
   validateTrial(state);
   return JSON.stringify(state,null,2);
 }
@@ -107,6 +116,7 @@ function validateTrial(state) {
   check(['global_local','local_only'].includes(o.borrowingMode)&&bool(o.safetyGuard)&&bool(o.coherenceGuard),'decision settings');
   check(Array.isArray(doses)&&int(doses.length,2,12),'the dose count (2–12)');
   const J=doses.length;
+  if(state.manualCut!==undefined) check(int(state.manualCut,cutoff(doses.map(d=>d.eliminated)),J),'manual exclusions');
   doses.forEach((d,i)=>{
     check(str(d?.label,36)&&int(d.m)&&int(d.x,0,d.m)&&int(d.hm)&&int(d.hx,0,d.hm)
       &&bool(d.eliminated)&&bool(d.current)&&(!doses[i-1]?.eliminated||d.eliminated),'dose '+(i+1)+' and exclusions');
@@ -175,7 +185,8 @@ function read() {
   if(opts.phi<=0||opts.phi>=1) throw Error("Enter a target DLT rate strictly between 0 and 1.");
   const design=new E.ICFO(hx,hm,opts.phi,opts);
   const post=design.posterior(x,m);
-  return {labels,hx,hm,x,m,mask,c,opts,design,post};
+  const manualMask=mask.map((_,i)=>i>=manualCut);
+  return {labels,hx,hm,x,m,mask,manualMask,c,opts,design,post};
 }
 const table=(headers,rows)=>`<div class="scroll"><table><thead><tr>${headers.map(h=>'<th>'+h+'</th>').join('')}</tr></thead><tbody>${rows.map(row=>'<tr>'+row.map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')}</tbody></table></div>`;
 const legend=items=>'<div class="legend">'+items.map(([label,color])=>`<span><i style="background:${color}"></i>${esc(label)}</span>`).join('')+'</div>';
@@ -299,11 +310,13 @@ function render(s,decision=review(s)) {
   const action=start?'Start at lowest dose':out[0]?'Stop trial':pending?(removed?'Select an eligible dose':'Awaiting current data'):removed?'Eliminate & de-escalate':next<c?'De-escalate':next===c?'Stay':'Escalate';
   const coherence=removed?'Safety override':!o.coherenceGuard?'Off':!m[c]?'Awaiting data':x[c]/m[c]===phi?'Stay only':x[c]/m[c]>phi?'No escalation':'No de-escalation';
   const baseline=new E.CFO(phi,{tauElim});
-  const ref=start||pending||mask[0]?null:baseline.decision(c,x,m,mask);
-  const refMask=ref?ref.eliminated:mask;
-  const dest=ref?.next_dose;
-  const reference=start?'Start → '+labels[0]:!ref?action:dest<0?'Stop trial':
-    (ref.eliminated[c]?'Eliminate':dest<c?'De-escalate':dest===c?'Stay':'Escalate')+' → '+labels[dest];
+  const refMask=(s.manualMask??mask).slice();
+  const unsafe=m.findIndex((n,i)=>n>=3 && baseline.unsafe(i,x,m));
+  if(unsafe>=0) refMask.fill(true,unsafe);
+  const dest=m[c]||refMask[c]?baseline.transition(c,x,m,refMask):null;
+  const reference=refMask[0]?'Stop trial':!total?'Start → '+labels[0]:
+    !m[c]&&!refMask[c]?'Awaiting current data':
+    (refMask[c]?'Eliminate':dest<c?'De-escalate':dest===c?'Stay':'Escalate')+' → '+labels[dest];
   const cards=[['iCFO action',action],['iCFO next dose',labels[next]??'None'],['CFO (no history)',reference],['Global concordance ω̃G',fmt(d.omega_g)],['Current weight ω̃C',fmt(d.omega[c])],['Clinical coherence',coherence]];
   const means=post.map(v=>v.mean),borrow=post.map(v=>v.borrowed);
   const head=['Dose','BF rₖ','Local ω̃L','Weight ω̃ₖ','Borrowed ESS','Mean DLT','Current tail','iCFO tail','Status'];
@@ -326,7 +339,7 @@ function render(s,decision=review(s)) {
     ${legend([['Mean DLT',blue],['Pr(p > φ)',teal],['Target '+phi,gold],['Cutoff '+tauElim,red]])}
     ${curve(labels,[[means,blue],[post.map(v=>v.tail),teal]],[[phi,gold],[tauElim,red]])}</article></div>
     <article><div class="row"><h2>DSMB diagnostics</h2><div><button id="copy">Copy DSMB summary</button> <button id="printDsmb">Print / Save PDF</button></div></div>${table(head,rows)}
-    <small>${start?'Before enrollment, weights equal the global prior times the dose-specific local prior. Doses without capped history receive zero weight. ':''}Both tails measure Pr(p > φ). At each review and final selection, iCFO checks every treated dose with m_k ≥ 3 and permanently excludes the lowest newly unsafe dose and all higher doses. CFO uses current counts and prior exclusions without borrowing or a coherence guard. Recording a cohort carries forward new iCFO exclusions.</small></article>`;
+    <small>${start?'Before enrollment, weights equal the global prior times the dose-specific local prior. Doses without capped history receive zero weight. ':''}Both tails measure Pr(p > φ). At each review and final selection, iCFO checks every treated dose with m_k ≥ 3 and permanently excludes the lowest newly unsafe dose and all higher doses. CFO applies its own safety screen to current counts and respects manual exclusions. Automatic iCFO exclusions apply only to iCFO.</small></article>`;
   $('printDsmb').onclick=()=>window.print();
   $('copy').onclick=()=>copy(summary,$('copy'));
   if(!total) {
@@ -336,11 +349,11 @@ function render(s,decision=review(s)) {
   const obs=x.map((y,i)=>m[i]?y/m[i]:null);
   $('selection').innerHTML=`<div class="banner row"><span>iCFO Recommended MTD · ${esc(labels[fit.mtd]??'No dose selected')}</span>
     <span class="badge">CFO (no history) MTD: ${esc(labels[baseline.finish(x,m,refMask).mtd]??'No dose selected')}</span></div>
-    <article><h2>Dose–toxicity curve</h2>${legend([['Observed',slate],['iCFO mean',blue],['Weighted PAVA',teal],['Target '+phi,gold],['Eliminated','#f9d7ce']])}
+    <article><h2>Dose–toxicity curve</h2>${legend([['Observed',slate],['iCFO mean',blue],['Inverse-variance PAVA',teal],['Target '+phi,gold],['Eliminated','#f9d7ce']])}
     ${curve(labels,[[obs,slate],[means,blue],[fit.fitted,teal]],[[phi,gold]],out,fit.mtd)}</article>
-    <article><h2>Weighted isotonic regression</h2>
-    <p>${fit.fallback?'No treated level borrows. CFO uses the Beta(φ, 1 − φ) prior and weights each posterior mean (x + φ)/(m + 1) by its inverse posterior variance.':'The fit weights each posterior mean by current N plus borrowed ESS.'} Only treated, eligible doses enter the fit. Exclusions include the current safety decision.</p>
-    ${table(['Dose','DLTs / N','Observed','iCFO mean','Borrowed ESS','Fit input','Weight','PAVA','Status'],labels.map((l,i)=>[l,x[i]+' / '+m[i],fmt(obs[i]),fmt(means[i]),fmt(borrow[i]),fmt(fit.means[i]),fmt(fit.weights[i]),fmt(fit.fitted[i]),out[i]?'Eliminated':i===fit.mtd?'MTD':m[i]?'Eligible':'Untreated']))}</article>`;
+    <article><h2>Inverse-variance weighted PAVA</h2>
+    <p>PAVA fits the posterior means of treated, eligible doses with weights w_k = 1 / Var_*(p_k). As borrowing falls to zero, the means and weights converge continuously to CFO’s and match them exactly at zero under the Beta(φ, 1 − φ) prior.</p>
+    ${table(['Dose','DLTs / N','Observed','iCFO mean','Borrowed ESS','Posterior variance','Inverse variance (wₖ)','PAVA','Status'],labels.map((l,i)=>[l,x[i]+' / '+m[i],fmt(obs[i]),fmt(means[i]),fmt(borrow[i]),fmt(post[i].variance,5),fmt(fit.fitted[i]==null?null:fit.weights[i]),fmt(fit.fitted[i]),out[i]?'Eliminated':i===fit.mtd?'MTD':m[i]?'Eligible':'Untreated']))}</article>`;
   }
   protocol=trialName()+'\n\n'+(o.mMax===0&&!o.coherenceGuard?'The historical cap is zero and the coherence guard is off. Decisions follow standard CFO.\n\n':'')+`The trial will use the informative calibration-free odds design (iCFO) with a target dose-limiting toxicity (DLT) probability of ${phi}. The ordered doses are ${labels.join(', ')}. Historical DLT counts and sample sizes in the same order are ${hx.map((v,i)=>v+'/'+hm[i]).join(', ')}. A denominator of zero indicates no historical data.
 
@@ -350,7 +363,7 @@ Before each cohort assignment and final MTD selection, the study team will revie
 
 For an eligible dose, the design compares ordered posterior odds for adjacent dose pairs with the CFO thresholds for their sample sizes. A vote requires odds strictly above the threshold. ${o.coherenceGuard?'The observed cumulative DLT rate precludes escalation at or above target and de-escalation at or below target.':'No coherence restriction applies.'} A single permitted vote moves the next cohort one level in that direction. With two votes or none, the dose remains unchanged.
 
-At trial completion, the design fits nondecreasing posterior means across treated, eligible doses by weighted isotonic regression. The weight equals the current sample size plus the posterior expected historical contribution. If no treated dose borrows, CFO uses the Beta(φ, 1 − φ) prior and weights each posterior mean (x + φ)/(m + 1) by its inverse posterior variance. The dose with fitted toxicity closest to ${phi} is selected as the maximum tolerated dose (MTD), adding 10⁻¹⁰ times the one-based dose number to each estimate to resolve ties.`;
+At trial completion, the pool-adjacent-violators algorithm (PAVA) fits nondecreasing posterior means across treated, eligible doses. Each weight w_k = 1 / Var_*(p_k) uses the full posterior variance, including variation between the two component means. As borrowing approaches zero, the fit converges continuously to CFO’s inverse-variance PAVA with a Beta(φ, 1 − φ) prior. At zero borrowing the fits are identical for the same eligible doses. The dose with fitted toxicity closest to ${phi} is selected as the maximum tolerated dose (MTD), adding 10⁻¹⁰ times the one-based dose number to each estimate to resolve ties.`;
   $('protocol').textContent=protocol;
   renderGuide(o);
 }
@@ -379,7 +392,7 @@ function renderGuide({phi,tauElim,safetyGuard,coherenceGuard}) {
     ['1. Screen all m_k ≥ 3',safetyGuard?'Either tail ≥ τ_elim':'iCFO tail ≥ τ_elim','Exclude the lowest unsafe','dose and all higher doses'],
     ['2. Two-level borrowing','Bayes factors r_k',$('mode').value==='local_only'?'Local only · ω̃_G = 1':'Global concordance ω̃_G','ω̃_k = ω̃_G × ω̃_{L,k}'],
     ['3. Odds voting + coherence','O_L vs γ_L and O_R vs γ_R',coherenceGuard?'Apply observed-rate guard':'Observed-rate guard off','Move one dose or stay'],
-    ['4. Final MTD (PAVA)','Weighted isotonic fit','Weights m_k + ω̃_k M_k^cap','Select closest to φ']
+    ['4. Final MTD (PAVA)','Weighted isotonic fit','w_k = 1 / Var_{*}(p_k)','Select closest to φ']
   ];
   const mathLabel=s=>s.replace(/_\{([^}]+)\}|_(elim|[a-zA-Z])/g,(_,group,symbol)=>
     '<tspan baseline-shift="sub" style="font-size:10px">'+(group||symbol)+'</tspan>')
@@ -502,12 +515,15 @@ $('add').onclick=()=>{
 $('remove').onclick=()=>{
   if($('counts').rows.length<=2) return;
   $('counts').deleteRow(-1);
+  if(manualCut>=$('counts').rows.length) manualCut=Infinity;
   if(!document.querySelector('input[name=current]:checked')) $('counts').lastElementChild.cells[6].firstChild.checked=true;
   change();
 };
 $('counts').oninput=e=>{
   if(e.target.type==='checkbox') {
     const i=e.target.closest('tr').sectionRowIndex;
+    if(e.target.checked) manualCut=Math.min(manualCut,i);
+    else if(i>=manualCut) manualCut=i+1<$('counts').rows.length?i+1:Infinity;
     Array.from($('counts').rows).forEach((r,j)=>{
       if(e.target.checked?j>=i:j<=i) r.cells[5].firstChild.checked=e.target.checked;
     });
@@ -594,7 +610,7 @@ function metrics(r,k) {
 }
 
 function summaryChart(rows,config,index,title) {
-  const colors=[teal,blue,gold],names=config.names.slice(0,index===6?2:3);
+  const colors=[teal,blue,gold],names=config.names;
   const stride=30+config.names.length*21;
   let body='';
   config.scenarios.forEach(({name},i)=>{

@@ -166,6 +166,8 @@ def run(args):
                        for label, names in REGIMES.items()}
     report["timing"], report["batch_timing"] = benchmark(50 if args.quick else 2000, 20 if args.quick else 100,
                                  streams[-1], args.quick, args.backend)
+    from supplementary import run as supplementary_runs
+    report["supplementary"] = supplementary_runs(args.fixed_reps, args.grid_reps, args.backend)
     return report
 
 

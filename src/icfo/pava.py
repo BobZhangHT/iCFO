@@ -34,7 +34,7 @@ def select_mtd_cfo(phi, x, m, eliminated=None, *, tau_elim=.95):
     mask = np.logical_or.accumulate(unsafe)
     if eliminated is not None:
         mask |= np.asarray(eliminated, bool)
-    return select_mtd_icfo(phi, a/(m+1), (m+1)**2*(m+2)/(a*b), m, mask)
+    return select_mtd_icfo(phi, a/(m+1), 1/(a*b/((m+1)**2*(m+2))), m, mask)
 
 
 def select_mtd_boin(phi, x, m, eliminated):

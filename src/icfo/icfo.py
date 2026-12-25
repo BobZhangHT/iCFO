@@ -125,9 +125,15 @@ class ICFO(CFO):
         local = np.array([p.probability for p in pairs])
         return g*local, g, local
 
-    def _mean(self, k, y, n, w):
+    def _moments(self, k, y, n, w):
         (a, b), (c, d) = self._shapes(k, y, n)
-        return w*a/(a+b)+(1-w)*c/(c+d)
+        n1, n0 = a+b, n+1.
+        mu1, mu0 = a/n1, c/n0
+        v1 = a*b/(n1*n1*(n1+1))
+        v0 = c*d/(n0*n0*(n0+1))
+        delta = mu1-mu0
+        return (w*mu1+(1-w)*mu0,
+                w*v1+(1-w)*v0+w*(1-w)*delta*delta)
 
     def _tail(self, k, y, n, global_pair, local):
         w = exp(global_pair.log_on + local.log_on)
@@ -143,7 +149,7 @@ class ICFO(CFO):
         for k, p in enumerate(local):
             y, n = int(x[k]), int(m[k])
             w = global_pair.probability * p.probability
-            result.append(Posterior(self._mean(k, y, n, w),
+            result.append(Posterior(self._moments(k, y, n, w)[0],
                                     self._tail(k, y, n, global_pair, p), w*self.cap[k]))
         return result
 
@@ -188,10 +194,10 @@ class ICFO(CFO):
         g = global_pair.probability
         omega = g*np.array([p.probability for p in local])
         eligible = (np.asarray(m) > 0) & (self.cap > 0)
-        if self.mtd_mode == "icfo_pava" and omega[eligible].any():
-            means = [self._mean(k, int(x[k]), int(m[k]), w)
-                     for k, w in enumerate(omega)]
-            mtd = select_mtd_icfo(self.phi, means, m+omega*self.cap, m, eliminated)
+        if self.mtd_mode == "icfo_pava":
+            means, variances = zip(*(self._moments(k, int(x[k]), int(m[k]), w)
+                                     for k, w in enumerate(omega)))
+            mtd = select_mtd_icfo(self.phi, means, np.reciprocal(variances), m, eliminated)
         else:
             mtd = super().finish(x, m, eliminated)["mtd"]
         return dict(mtd=mtd, final_omega_g=g, final_omega=omega,

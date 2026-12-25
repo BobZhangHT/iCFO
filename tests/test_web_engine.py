@@ -15,7 +15,7 @@ from icfo.cfo import CFO, optim_log_gamma
 from icfo.icfo import ICFO
 from icfo.integrals import _log_masses, log_odds_ratio_joint4
 from icfo.pava import select_mtd_icfo
-from icfo._trial import simulate
+from icfo._trial import simulate, simulate_batch
 
 ROOT = Path(__file__).resolve().parents[1]
 NODE = shutil.which("node")
@@ -366,6 +366,96 @@ def test_symmetric_target_decision():
 
 
 @needs_node
+def test_dashboard_recorded_exclusions_are_design_specific():
+    dashboard(r"""
+    preset(3);
+    for(let i=0;i<3;i++) el('remove').onclick();
+    const trial=state();
+    trial.doses[0].hm=trial.doses[1].hm=6;
+    trial.doses[1].hx=4;
+    restore(JSON.stringify(trial));
+    record(0);
+    assert.equal(el('logDose').selectedIndex,1);
+    record(2);
+    const post=ctx.read().post[1];
+    assert.equal(post.tail.toFixed(4),'0.9516');
+    assert.equal(post.current.toFixed(4),'0.8691');
+    for(let i=0;i<3;i++){
+        assert.equal(el('logDose').selectedIndex,0);
+        record(0);
+    }
+    function check(){
+        clean();
+        assert.deepEqual(state().doses.map(d=>[d.x,d.m,d.eliminated]),[[0,12,false],[2,3,true]]);
+        assert.match(el('diagnostics').innerHTML,/CFO \(no history\)<\/small><b>Escalate → Dose 2/);
+        assert.match(el('selection').innerHTML,/iCFO Recommended MTD · Dose 1/);
+        assert.match(el('selection').innerHTML,/CFO \(no history\) MTD: Dose 2/);
+    }
+    check();
+    const legacy=state();
+    delete legacy.manualCut;
+    restore(JSON.stringify(legacy));
+    check();
+    el('undoCohort').onclick();
+    record(0);
+    check();
+    el('clearLog').onclick();
+    const snapshot=save();
+    preset(0);
+    restore(snapshot);
+    check();
+    const row=el('counts').rows[1];
+    for(const checked of [false,true]){
+        el('counts').oninput({target:{type:'checkbox',checked,closest:()=>row}});
+    }
+    assert.match(el('selection').innerHTML,/CFO \(no history\) MTD: Dose 1/);
+    assert.match(el('diagnostics').innerHTML,/CFO \(no history\)<\/small><b>Stay → Dose 1/);
+    """)
+
+
+@needs_node
+def test_dashboard_edotecarin_and_local_charts():
+    dashboard(r"""
+    preset(1);
+    const s=state();
+    assert.deepEqual(s.doses.map(d=>d.x),[0,1,0,0]);
+    assert.deepEqual(s.doses.map(d=>d.m),[3,6,3,3]);
+    assert.equal(s.doses.findIndex(d=>d.current),3);
+    assert.equal(s.doses[3].label,'15 mg/m²');
+    for(const content of [el('selection').innerHTML,el('protocol').textContent])
+        assert.ok(content.includes('w_k = 1 / Var_*(p_k)'));
+    assert.ok(el('workflow').innerHTML.replace(/<[^>]+>/g,'').includes('wk = 1 / Var*(pk)'));
+    el('reps').value=200;
+    for(const local of [true,false]){
+        el('local').checked=local;
+        await ctx.run();
+        const panels=el('results').innerHTML.split('<div class="panel">').slice(1);
+        assert.equal(panels.length,2);
+        panels.forEach((panel,i)=>{
+            assert.ok(panel.includes(i?'Overdose allocation':'PCS'));
+            assert.equal(panel.includes('iCFO (Local-Only)'),local);
+            assert.equal(panel.match(/<rect /g).length,2*s.simulation.scenarios.length*(local?3:2));
+        });
+    }
+    """)
+
+
+@needs_node
+def test_web_r1_f2_continuity():
+    rows = js("""piG=>{
+        const hx=[0,0,0,2],hm=[0,0,0,6],x=[1,0,3,3],m=[6,3,6,3];
+        const mask=[false,false,false,true],d=new E.ICFO(hx,hm,.3,{piG});
+        const cfo=new E.CFO().selection(x,m,mask),fit=d.selection(x,m,mask);
+        return [d.finish(x,m,mask).mtd,cfo.mtd,fit.fitted,cfo.fitted,
+                fit.weights.slice(0,3),cfo.weights.slice(0,3)];
+    }""", [.5, 1e-8, 0])
+    for dose, cfo, fitted, reference, weights, current in rows:
+        assert dose == cfo == 2
+        assert fitted == reference and fitted[-1] is None
+        assert weights == current
+
+
+@needs_node
 def test_tab3_independent_cfo_mask():
     # Exercise the displayed MTDs, including the mask passed by render().
     html = js("""()=>{
@@ -388,7 +478,7 @@ def test_tab3_independent_cfo_mask():
 
 PRESETS = [
     [[0, 0, 0, 1], [0, 3, 0, 7], [0, 0, 0, 3], [3]*4, 3],
-    [[0, 0, 1, 4], [3, 6, 9, 9], [0, 1, 0, 1], [3, 6, 3, 3], 3],
+    [[0, 0, 1, 4], [3, 6, 9, 9], [0, 1, 0, 0], [3, 6, 3, 3], 3],
     [[0, 1, 4, 3, 2], [6, 9, 12, 6, 3], [0, 0, 1, 0, 0], [3, 3, 3, 0, 0], 2],
 ]
 
@@ -411,7 +501,8 @@ def test_interim_and_final():
         const next=d.step(c,x,m,mask);
         return [w.omega_g,w.omega,w.local,post.map(t=>[t.mean,t.tail,t.borrowed]),
           next,mask,d.selectMtd(x,m,mask),E.selectMtdIcfo(.3,post.map(t=>t.mean),
-            post.map((t,i)=>m[i]+t.borrowed),m,mask)];
+            post.map(t=>1/t.variance),m,mask),d.selection(x,m,mask).weights,
+            new E.ICFO(hx,hm,.3,{mtdMode:'current_pava'}).finish(x,m,mask).mtd];
     }""", cases)
     for case, row in zip(cases, actual):
         hx, hm, x, m, c, mask = case
@@ -424,7 +515,17 @@ def test_interim_and_final():
         assert design.step(c, x, m, mask) == row[4], case
         assert mask.tolist() == row[5]
         assert design.finish(x, m, mask)["mtd"] == row[6]
-        assert select_mtd_icfo(.3, [t.mean for t in post], m+omega*design.cap, m, mask) == row[7]
+        a0, b0 = x+.3, (m-x)+.7
+        a1, b1 = np.asarray(design.priors).T + np.array([x, m-x])
+        def variance(a, b):
+            return a*b/((a+b)**2*(a+b+1))
+        delta = a1/(a1+b1)-a0/(a0+b0)
+        weights = 1/(omega*variance(a1, b1)+(1-omega)*variance(a0, b0)
+                     + omega*(1-omega)*delta**2)
+        np.testing.assert_allclose(row[8], weights, rtol=1e-12)
+        assert select_mtd_icfo(.3, [t.mean for t in post], weights, m, mask) == row[7]
+        current = ICFO(hx, hm, mtd_mode="current_pava", backend="python")
+        assert current.finish(x, m, mask)["mtd"] == row[9]
 
 
 @needs_node
@@ -435,22 +536,25 @@ def test_matched_trials():
     designs = [ICFO(hx, hm), CFO(), BOIN(.3, q, [0]*5), BOIN(.3, q, [3]*5),
                BOIN(.3, q, [6]*5), BOIN(.3, q, iboin_robust_pess(q, [3]*5)),
                ICFO(hx, hm, m_max=0), ICFO(hx, hm, borrowing_mode="local_only",
-                                          coherence_guard=False, safety_guard=False)]
+                                          coherence_guard=False, safety_guard=False),
+               ICFO(hx, hm, mtd_mode="current_pava")]
     bank = np.random.default_rng(42).random((30, 5, 24))
     actual = js("""([hx,hm,q,p,U])=>{
         const designs=[new E.ICFO(hx,hm),new E.CFO(),new E.BOIN(),new E.iBOIN(.3,q,3),
           new E.iBOIN(.3,q,6),new E.iBOINR(.3,q),new E.ICFO(hx,hm,.3,{mMax:0}),
-          new E.ICFO(hx,hm,.3,{borrowingMode:'local_only',coherenceGuard:false,safetyGuard:false})];
+          new E.ICFO(hx,hm,.3,{borrowingMode:'local_only',coherenceGuard:false,safetyGuard:false}),
+          new E.ICFO(hx,hm,.3,{mtdMode:'current_pava'})];
         return designs.map(d=>{
           if(JSON.stringify(d.simulateTrial(p))!==JSON.stringify(d.simulateTrial(p))) throw Error();
           const r=d.simulateTrial(p,{U});
           return [r.trajectory,r.mtd,r.eliminated];
         });
     }""", [[hx.tolist(), hm.tolist(), q.tolist(), p, u.tolist()] for u in bank])
-    for u, trials in zip(bank, actual):
-        for d, row in zip(designs, trials):
-            r = simulate(d, p, U=u, backend="python")
-            assert row == [list(r["trajectory"]), r["mtd"], r["eliminated"].tolist()]
+    for d, rows in zip(designs, zip(*actual, strict=True), strict=True):
+        for backend in (["python", "c"] if native.is_available() else ["python"]):
+            trials = simulate_batch(d, p, bank, backend=backend)
+            for row, r in zip(rows, trials, strict=True):
+                assert row == [list(r["trajectory"]), r["mtd"], r["eliminated"].tolist()]
 
 
 @needs_node
@@ -592,8 +696,8 @@ def test_web_shiny_cfo_mtd(phi, x, m, expected):
         const boin=[E.BOIN,E.iBOIN,E.iBOINR].map(D=>new D(p,x.map(()=>p),3).finish(x,m).mtd);
         return [c.selection(x,m),d.selection(x,m),E.selectMtdCfo(p,x,m),boin];
     }""", [[phi, x, m]])
-    fit, fallback, dose, boin = result
-    assert fallback.pop("fallback") and fallback == fit
+    fit, no_borrowing, dose, boin = result
+    assert no_borrowing == fit
     assert fit["mtd"] == dose == expected
     a, b = np.array(x)+phi, np.subtract(m, x)+1-phi
     np.testing.assert_allclose(fit["means"], a/(np.array(m)+1))

@@ -1,6 +1,6 @@
 """Adaptive replay and paired prospective simulations on Japanese dose grids."""
 import argparse
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import numpy as np
@@ -57,14 +57,23 @@ def run(reps, backend="auto"):
               "and -1 denotes stopping or no selection.", "",
               "The eribulin target follows the [recommended dose](https://pubmed.ncbi.nlm.nih.gov/21887501/) "
               "of 1.4 mg/m². The trial reported an MTD of 2.0 mg/m². "
-              "The edotecarin curve smooths the two intermediate Japanese rates and "
-              "keeps the highest dose near 2/6. Both prospective curves are assumptions.", ""]
-    for (drug, s), seed in zip(REAL_BRIDGING_TRIALS.items(), np.random.SeedSequence(SEED).spawn(2)):
-        paths = replay(s, QUEUES[drug], backend)
+              "The harmonized edotecarin curve smooths the two intermediate Japanese rates and "
+              "keeps the highest dose near 2/6. The primary evaluable DLT curve uses 2/9 "
+              "and 3/5 at the two highest doses. Both variants use the same replay queues.", ""]
+    eribulin_seed, edotecarin_seed = np.random.SeedSequence(SEED).spawn(2)
+    edotecarin = REAL_BRIDGING_TRIALS["edotecarin"]
+    primary = replace(edotecarin, p_true=(.03, .11, 2/9, 3/5), mtd=2)
+    # trials() starts a fresh generator from the same child for both edotecarin curves.
+    for drug, s, queues, seed in (
+        ("eribulin", REAL_BRIDGING_TRIALS["eribulin"], QUEUES["eribulin"], eribulin_seed),
+        ("edotecarin", edotecarin, QUEUES["edotecarin"], edotecarin_seed),
+        ("edotecarin_primary", primary, QUEUES["edotecarin"], edotecarin_seed),
+    ):
+        paths = replay(s, queues, backend)
         data = summarize(trials(s, SIX, reps, seed, backend))
-        report["trials"][drug] = dict(scenario=asdict(s), queues=QUEUES[drug],
+        report["trials"][drug] = dict(scenario=asdict(s), queues=queues,
                                       replay=paths, prospective=data)
-        lines += [f"## {drug.title()}", "", f"Doses in mg/m² {s.doses} | Assumed risks {s.p_true} "
+        lines += [f"## {drug.replace('_', ' ').title()}", "", f"Doses in mg/m² {s.doses} | Assumed risks {s.p_true} "
                   f"| Target {s.doses[s.mtd]} mg/m² | Maximum N {3*s.ncohort}", ""]
         lines += table("Prospective operating characteristics", data)
         for name, path in paths.items():

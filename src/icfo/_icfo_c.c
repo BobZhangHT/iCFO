@@ -282,7 +282,7 @@ int icfo_select_mtd_cfo(double phi, const I *x, const I *m, const I *elim,
       unsafe = 1;
     mask[i] = elim[i] || unsafe;
     v[i] = a / t;
-    w[i] = t * t * (t + 1) / (a * b);
+    w[i] = 1 / (a * b / (t * t * (t + 1)));
   }
   return icfo_select_mtd_icfo(phi, v, w, m, mask, j);
 }
@@ -351,7 +351,8 @@ void icfo_posterior_c(const Design *s, const I *x, const I *m, double *out) {
   for (int i = 0; i < s->j; i++, out += 3) {
     Dose t = q[i];
     double w = exp(g.on + t.local.on), off = exp(add(g.off, g.on + t.local.off));
-    out[0] = w * t.a / (t.a + t.b) + off * t.u / (t.u + t.v);
+    double r = exp(g.on) * exp(t.local.on);
+    out[0] = r * (t.a / (t.a + t.b)) + (1 - r) * (t.u / (m[i] + 1.));
     out[1] = w * icfo_betaincc(t.a, t.b, s->phi) +
              off * icfo_betaincc(t.u, t.v, s->phi);
     out[2] = w * s->hist[3 * i + 2];
@@ -433,7 +434,7 @@ int boin_step_c(const Design *s, int c, const I *x, const I *m, I *e) {
     return c + 1;
   return c && rate > t[s->stride ? s->j * s->stride : 1] ? c - 1 : c;
 }
-static int finish(const Design *s, const I *x, const I *m, const I *e,
+int icfo_finish_iv(const Design *s, const I *x, const I *m, const I *e,
                   double *out) {
   I screened[MAXJ];
   if (s->hist) {
@@ -453,11 +454,15 @@ static int finish(const Design *s, const I *x, const I *m, const I *e,
         sum += r;
         n++;
       }
-      v[i] = r * t.a / (t.a + t.b) + (1 - r) * t.u / (t.u + t.v);
-      w[i] = m[i] + r * cap;
+      double n1 = t.a + t.b, n0 = m[i] + 1.;
+      double mu1 = t.a / n1, mu0 = t.u / n0, delta = mu1 - mu0;
+      double v1 = t.a * t.b / (n1 * n1 * (n1 + 1));
+      double v0 = t.u * t.v / (n0 * n0 * (n0 + 1));
+      v[i] = r * mu1 + (1 - r) * mu0;
+      w[i] = 1 / (r * v1 + (1 - r) * v0 + r * (1 - r) * delta * delta);
     }
     out[1] = n ? sum / n : NAN;
-    if (s->pava && sum)
+    if (s->pava)
       return icfo_select_mtd_icfo(s->phi, v, w, m, e, s->j);
   }
   return icfo_select_mtd_cfo(s->phi, x, m, e, s->j, s->tau);
@@ -580,7 +585,7 @@ static int batch(BATCH, int method) {
     } else if (method == 1)
       e[j] = icfo_select_mtd_boin(s->phi, x, m, e, j);
     else
-      e[j] = finish(s, x, m, e, stats);
+      e[j] = icfo_finish_iv(s, x, m, e, stats);
     e[j + 1] = e[0];
   }
 done:

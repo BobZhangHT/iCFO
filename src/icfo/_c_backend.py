@@ -344,6 +344,7 @@ def _batch(family, d, p_true, U, ncohort=8, cohort_size=3, start=0):
         raise MemoryError("BLRM workspace allocation failed")
     if status:
         raise FloatingPointError("Invalid calibration or odds")
+    legacy_finish = family == "icfo" and not hasattr(_lib, "icfo_finish_iv")
     results = []
     for row, values in zip(rows, stats):
         x, m, mask = row[:j], row[j:2*j], row[2*j:3*j]
@@ -351,6 +352,10 @@ def _batch(family, d, p_true, U, ncohort=8, cohort_size=3, start=0):
         r = dict(x=x, m=m, eliminated=mask.astype(bool), trajectory=tuple(path.tolist()),
                  mtd=int(row[3*j]), early_stop=bool(row[3*j+1]))
         if family == "icfo":
+            # Older binaries return ESS-based selections. Keep their matched
+            # cohort paths but recompute the terminal decision on the host.
+            if legacy_finish and d.mtd_mode == "icfo_pava":
+                r["mtd"] = d.finish(x, m, r["eliminated"])["mtd"]
             r.update(final_omega_g=float(values[0]), final_omega=values[2:],
                      mean_omega_treated=None if np.isnan(values[1]) else float(values[1]))
         elif family == "blrm":

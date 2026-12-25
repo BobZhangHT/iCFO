@@ -570,3 +570,11 @@ def test_cfo_final_screen_and_cutoff():
         assert select(.3, [0, 1], [3, 3], [False, True]) == 0
         assert select(.3, [2], [3], tau_elim=.8) == -1
         assert select(.3, [2], [3], tau_elim=.99) == 0
+
+
+@pytest.mark.parametrize("pi_g", [.5, 1e-8, 0.])
+def test_r1_f2_eliminated_history_continuity(pi_g):
+    design = ICFO([0, 0, 0, 2], [0, 0, 0, 6], pi_g=pi_g)
+    x, m = [1, 0, 3, 3], [6, 3, 6, 3]
+    eliminated = [False, False, False, True]
+    assert design.finish(x, m, eliminated)["mtd"] == select_mtd_cfo(.3, x, m, eliminated) == 2

@@ -223,13 +223,16 @@ function fit(phi,means,weights,m,mask) {
   });
   return {mtd,fitted,means,weights};
 }
+function betaVariance(a,b,n=a+b) {
+  return a*b/(n*n*(n+1));
+}
 function cfoFit(p,x,m,mask=zeros(m.length),tau=.95) {
   const a=x.map(y=>y+p), b=m.map((n,i)=>(n-x[i])+(1-p));
   const first=m.findIndex((n,i)=>n>=3 && tail(a[i],b[i],p)>=tau);
   const excluded=mask.slice();
   if(first>=0) excluded.fill(true,first);
   return fit(p,a.map((v,i)=>v/(m[i]+1)),
-    m.map((n,i)=>(n+1)**2*(n+2)/(a[i]*b[i])),m,excluded);
+    a.map((v,i)=>1/betaVariance(v,b[i],m[i]+1)),m,excluded);
 }
 const selectMtdCfo=(...args)=>cfoFit(...args).mtd;
 function boinFit(p,x,m,mask=zeros(m.length)) {
@@ -347,11 +350,13 @@ function safetyEliminationTable(phi,tauElim,minM=3,maxM=18) {
 }
 class ICFO extends CFO {
   constructor(hx,hm,phi=.3,{mMax=6,piG=.5,piL=.8,borrowingMode='global_local',
-    coherenceGuard=true,safetyGuard=true,tauElim=.95}={}) {
+    coherenceGuard=true,safetyGuard=true,tauElim=.95,mtdMode='icfo_pava'}={}) {
     super(phi,{coherenceGuard,tauElim});
     counts(hx,hm);
     check(mMax>=0 && [piG,piL].every(v=>v>=0 && v<=1) &&
-      ['global_local','local_only'].includes(borrowingMode));
+      ['global_local','local_only'].includes(borrowingMode) &&
+      ['icfo_pava','current_pava'].includes(mtdMode));
+    this.mtdMode=mtdMode;
     this.piG=borrowingMode==='local_only'?1:piG;
     this.safetyGuard=safetyGuard;
     this.cap=hm.map(n=>min(n,mMax));
@@ -381,7 +386,9 @@ class ICFO extends CFO {
   dose(i,x,n,w) {
     const [a,b]=this.info(i,x,n),[c,d]=this.base(x,n),z=w.omega[i];
     const g=w.global,l=w.locals[i],current=tail(c,d,this.phi);
-    return {mean:z*a/(a+b)+(1-z)*c/(c+d),borrowed:z*this.cap[i],current,
+    const mu1=a/(a+b),mu0=c/(n+1),delta=mu1-mu0;
+    const variance=z*betaVariance(a,b)+(1-z)*betaVariance(c,d,n+1)+z*(1-z)*delta*delta;
+    return {mean:z*mu1+(1-z)*mu0,variance,borrowed:z*this.cap[i],current,
       tail:exp(g.on+l.on)*tail(a,b,this.phi)+exp(add(g.off,g.on+l.off))*current};
   }
   posterior(x,m) {
@@ -412,9 +419,9 @@ class ICFO extends CFO {
     const w=this.weights(x,m);
     mask=mask.slice();
     this.screen(x,m,mask,w);
+    if(this.mtdMode==='current_pava') return super.selection(x,m,mask);
     const post=x.map((y,i)=>this.dose(i,y,m[i],w));
-    if(!post.some((v,i)=>m[i] && v.borrowed)) return {...super.selection(x,m,mask),fallback:true};
-    return fit(this.phi,post.map(v=>v.mean),post.map((v,i)=>v.borrowed+m[i]),m,mask);
+    return fit(this.phi,post.map(v=>v.mean),post.map(v=>1/v.variance),m,mask);
   }
 }
 const boundaries=cache((p,n,q,s)=>{

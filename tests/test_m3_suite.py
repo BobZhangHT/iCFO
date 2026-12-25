@@ -159,7 +159,15 @@ def test_full_cli():
     assert len(r["fixed"]) == 12 and len(r["random"]) == 3
     assert len(r["sample_size"]) == 12 and len(r["target_rate"]) == 4
     assert len(r["sensitivity"]["S1"]["methods"]) == 6
-    assert len(r["ablation"]["S1"]["methods"]) == 4
+    assert set(r["ablation"]["S1"]["methods"]) == {
+        "iCFO", "iCFO-Local", "iCFO-Global", "iCFO-NoCoh",
+        "iCFO-BorrowOnlySafety", "iCFO-CurrPAVA"}
+    extra = r["supplementary"]
+    assert set(extra["iboin_pess2"]["fixed"]) == set(r["fixed"])
+    ewoc = extra["rmap_strict_ewoc"]
+    assert set(ewoc["strict"]) == {"S8", "P3"}
+    for label, cell in r["fixed"].items():
+        assert ewoc["default"][label]["methods"]["rMAP-BLRM (default)"] == cell["methods"]["rMAP-BLRM"]
     assert len(r["fixed"]["S8"]["methods"]) == 7
     for row in r["fixed"]["S8"]["methods"].values():
         assert row["Risk_Over50 (%)"] == dict(mean=100., mcse=0., n=50)
@@ -177,6 +185,10 @@ def test_redesign_cli():
     with TemporaryDirectory() as folder:
         r = execute(Path(folder), "real_trial_redesign.py", ["--reps", "30"],
                     "real_trial_redesign.json", "real_trial_redesign.md")
+    primary = r["trials"]["edotecarin_primary"]
+    assert primary["scenario"]["mtd"] == 2
+    assert primary["scenario"]["p_true"] == [.03, .11, 2/9, 3/5]
+    assert len(primary["prospective"]["methods"]) == 6
     for drug, s in REAL_BRIDGING_TRIALS.items():
         data = r["trials"][drug]
         assert tuple(map(sum, data["queues"])) == s.obs_x

@@ -17,6 +17,8 @@ I3, I6, ROBUST = "iBOIN(PESS=3)", "iBOIN(PESS=6)", "iBOIN-R(PESS=3)"
 SIX = ("CFO", "BOIN", I3, I6, "rMAP-BLRM", "iCFO")
 MAIN = SIX[:4]+(ROBUST,)+SIX[4:]
 ABLATIONS = {"iCFO": {}, "iCFO-Local": dict(borrowing_mode="local_only"),
+             "iCFO-Global": dict(pi_l=1.),
+             "iCFO-BorrowOnlySafety": dict(safety_guard=False),
              "iCFO-NoCoh": dict(coherence_guard=False),
              "iCFO-CurrPAVA": dict(mtd_mode="current_pava")}
 SENSITIVITY = {"iCFO": {}, "M_max=3": dict(m_max=3), "M_max=9": dict(m_max=9),
