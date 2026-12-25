@@ -372,37 +372,27 @@ def mechanism(f):
     ax = panel(fig, 351, 96, 158, 114, "C   Time per decision ↓")
     quad, mcmc = "rMAP-BLRM (2D quad)", "rMAP-BLRM (MCMC)"
     rows = [
-        (B, B, 4),
-        (C, C, 4),
-        (I, "iCFO warm", 3),
-        (R, quad, 3),
-        (R, mcmc, 2),
-        (R, mcmc, 1),
+        (B, B, B, 3),
+        (C, C, C, 3),
+        (I, "iCFO warm", "iCFO (cached)", 3),
+        (R, quad, quad, 3),
+        (R, mcmc, mcmc, 2),
     ]
-    vals = [
-        f["timing"][key]["c" if j == 4 else "python"]["mean_ms"]
-        for j, (_, key, _) in enumerate(rows)
-    ]
-    names = [
-        "BOIN",
-        "CFO",
-        "iCFO (warm)",
-        "rMAP-BLRM (2D quad)",
-        "rMAP-BLRM (C11 MCMC)",
-        "rMAP-BLRM (Python MCMC)",
-    ]
+    timing = f["timing"]
+    means = {key: timing[key]["c"]["mean_ms"] for _, key, _, _ in rows}
     ax.set_xscale("log")
     ax.set(
-        xlim=(0.001, 6000),
-        ylim=(5.55, -0.65),
+        xlim=(0.01, 100),
+        ylim=(4.55, -0.65),
         yticks=[],
         xlabel="Milliseconds (log scale) ↓",
     )
-    ax.set_xticks([0.001, 0.1, 10, 1000], ["0.001", "0.1", "10", "1000"])
+    ax.set_xticks([0.01, 0.1, 1, 10, 100], ["0.01", "0.1", "1", "10", "100"])
     ax.xaxis.set_minor_locator(NullLocator())
-    for j, ((m, _, digits), v, l) in enumerate(zip(rows, vals, names)):
-        ax.barh(j + 0.25, v - 0.001, left=0.001, height=0.32, **fill(METHODS[m]))
-        ax.text(0.0013, j - 0.27, l, va="center")
+    for j, (m, key, label, digits) in enumerate(rows):
+        v = means[key]
+        ax.barh(j + 0.25, v - 0.01, left=0.01, height=0.32, **fill(METHODS[m]))
+        ax.text(0.013, j - 0.27, label, va="center")
         ax.annotate(
             f"{v:.{digits}f}",
             (v, j + 0.25),
@@ -410,17 +400,19 @@ def mechanism(f):
             textcoords="offset points",
             va="center",
         )
-    batch = [v["speedup_x"] for v in f["batch_timing"].values()]
-    assert vals[4] / vals[2] > 200 and vals[5] / vals[2] > 6500
+    cached = means["iCFO warm"]
+    batch = f["batch_timing"]["iCFO"]
     note(
-        fig, 430, 32, "Warm iCFO vs. MCMC\n>200× faster (C11)\n>6,500× faster (Python)"
+        fig, 430, 32,
+        f"Cached iCFO (C)\n{means[quad] / cached:.1f}× faster than 2D quad\n"
+        f"{means[mcmc] / cached:.0f}× faster than MCMC",
     )
-    note(fig, 430, 8, f"C11 batch speedup {min(batch):.1f}×–{max(batch):.1f}×")
+    note(fig, 430, 8, f"{batch['trials']:,} S1 trials: {batch['c_ms']:.0f} ms (iCFO)")
     note(
         fig,
         259,
         59,
-        "A–B   ±1.96 MCSE     Risk = trials with ≥50% overdosed     C   Python unless marked C11",
+        "A–B   ±1.96 MCSE     Risk = trials with ≥50% overdosed     C   Compiled C timing (mean ms)",
     )
     return fig
 

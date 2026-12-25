@@ -223,23 +223,23 @@ def sensitivity_timing(d):
     batches = d["batch_timing"]
     count, = {v["trials"] for v in batches.values()}
     body += [r"\bottomrule", r"\end{tabular*}\par\medskip", tabular("lrrr"), r"\toprule",
-             panel(f"B. Decision latency and C11 speedup for {count:,} trials in S1", 4),
-             row("Implementation", "Mean (ms)", "Median (ms)", "Batch speedup"), r"\midrule"]
-    for label, key, backend, batch in (
-        ("iCFO (cached Python)", "iCFO warm", "python", "iCFO"),
-        ("iCFO (cold Python)", "iCFO cold", "python", None),
-        ("iCFO (cached C11)", "iCFO warm", "c", None),
-        ("rMAP-BLRM (Python 2D quad)", "rMAP-BLRM (2D quad)", "python", "rMAP-BLRM"),
-        ("rMAP-BLRM (C11 MCMC)", "rMAP-BLRM (MCMC)", "c", None),
-        ("rMAP-BLRM (Python MCMC)", "rMAP-BLRM (MCMC)", "python", None),
+             panel(f"B. Decision latency and {count:,}-trial runtime in S1 (compiled C)", 4),
+             row("Design", "Mean (ms)", "Median (ms)", f"{count:,} trials (ms)"), r"\midrule"]
+    for label, key, batch in (
+        ("BOIN", "BOIN", "BOIN"),
+        ("CFO", "CFO", "CFO"),
+        ("iCFO (cached)", "iCFO warm", "iCFO"),
+        ("iCFO (cold)", "iCFO cold", None),
+        ("rMAP-BLRM (2D quad)", "rMAP-BLRM (2D quad)", "rMAP-BLRM"),
+        ("rMAP-BLRM (MCMC)", "rMAP-BLRM (MCMC)", None),
     ):
-        v = d["timing"][key][backend]
-        speed = number(batches[batch]["speedup_x"], 2) + r"$\times$" if batch else DASH
-        body.append(row(label, number(v["mean_ms"], 5), number(v["median_ms"], 5), speed))
+        v = d["timing"][key]["c"]
+        runtime = number(batches[batch]["c_ms"], 4) if batch else DASH
+        body.append(row(label, number(v["mean_ms"], 5), number(v["median_ms"], 5), runtime))
     emit("S3_sens_timing", "Sensitivity to enrollment limits and target toxicity, and computational benchmarks",
          "lrrrrr", body,
          r"Panel A uses $\phi=0.30$ for S scenarios and $\phi=0.20$ for P scenarios. P3 follows the S8 convention in Table~\ref{tab:S2}. "
-         r"Panel B reports Python batch time divided by C11 batch time once per design. The rMAP-BLRM batch uses quadrature.",
+         r"Panel B reports compiled C timings. The rMAP-BLRM batch uses quadrature.",
          "sample_size, target_rate, timing and batch_timing")
 
 
