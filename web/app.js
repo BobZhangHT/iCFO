@@ -1,0 +1,468 @@
+'use strict';
+const E=window.ICFOEngine, $=id=>document.getElementById(id);
+const presets=[
+  ['Eribulin',['0.7','1.0','1.4','2.0'],[0,0,0,1],[0,3,0,7],[0,0,0,3],[3,3,3,3],3,[.05,.12,.30,.75]],
+  ['Edotecarin',['8','11','13','15'],[0,0,1,4],[3,6,9,9],[0,1,0,1],[3,6,3,3],3,[.03,.11,.14,.33]],
+  ['S1',['d1','d2','d3','d4','d5'],[0,1,4,3,2],[6,9,12,6,3],[0,0,1,0,0],[3,3,3,0,0],2,[.05,.15,.30,.45,.60]]
+];
+const curves=[
+  [['Eribulin Redesign (Upward Shift)',presets[0][7]],['Concordant',[.05,.10,.18,.30]],['Downward Shift',[.03,.06,.12,.22]]],
+  [['Edotecarin Redesign (Concordant)',presets[1][7]],['Upward Shift',[.15,.30,.45,.65]],['Downward Shift',[.02,.05,.10,.18]]],
+  [['S1 Concordant',presets[2][7]],['Upward Shift',[.15,.30,.45,.60,.75]],['Downward Shift',[.02,.08,.15,.30,.45]]]
+];
+const navy='#0f3d5e';
+const parameters=[
+  ['phi','Target DLT rate φ',.30,.001,.999],
+  ['mMax','Historical ESS cap Mₘₐₓ',6,0,1000],
+  ['piG','Global prior πɢ',.5,0,1],
+  ['piL','Local prior πʟ',.8,0,1],
+  ['tauElim','Elimination cutoff τ',.95,.001,.999]
+];
+const settings=[['size','Cohort size',3,1,12],['cohorts','Max cohorts',8,1,60],['seed','Random seed',20261225,0,4294967295]];
+const input=([id,label,v,min,max],step='any')=>`<label>${label}<input type="number" id="${id}" value="${v}" min="${min}" max="${max}" required step="${step}"></label>`;
+$('parameters').innerHTML=parameters.map(a=>input(a)).join('');
+$('simulation').innerHTML=settings.map(a=>input(a,1)).join('')+
+  '<label>Replicates / scenario<select id="reps"><option>200</option><option selected>500</option><option>1000</option><option>2000</option></select></label><label class="option"><input type="checkbox" id="local"> Include iCFO (Local-Only)</label>';
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const fmt=(v,d=3)=>v==null?'—':v.toFixed(d);
+const blue='#0072b2',teal='#00867b',red='#bf492d',slate='#74899c',gold='#b2720b';
+let version=0,summary='',protocol='';
+function load() {
+  const j=$('preset').selectedIndex,[name,labels,hx,hm,x,m,c]=presets[j];
+  const unit=j===2?'':' mg/m²';
+  $('scenario').textContent=name+' · Cohort '+(m.reduce((a,b)=>a+b)/3);
+  $('counts').replaceChildren(); $('truth').replaceChildren();
+  labels.forEach((l,i)=>append(l+unit,hx[i],hm[i],x[i],m[i],i===c));
+  for(const [title,p] of curves[j]) addScenario(title,p);
+  addScenario('All Toxic',[.45,.55,.65,.75,.85].slice(0,labels.length),-1);
+  $('trialScenario').replaceChildren();
+  parameters.forEach(([id,,value])=>$(id).value=value);
+  $('cohorts').value=j===0?6:8;
+  $('mode').value='global_local';
+  $('safety').checked=$('coherence').checked=true;
+  refresh();
+}
+function append(label,hx,hm,x,m,current) {
+  const i=$('counts').rows.length+1;
+  const tr=$('counts').insertRow();
+  tr.innerHTML=`<td><input aria-label="Dose ${i}" maxlength="36" value="${esc(label)}"></td>`+
+    [hx,hm,x,m].map((v,k)=>`<td><input type="number" aria-label="${['Historical DLTs','Historical N','DLTs','N'][k]} dose ${i}" min="0" step="1" required value="${v}"></td>`).join('')+
+    `<td><input type="checkbox" aria-label="Eliminate dose ${i}"></td><td><input type="radio" name="current" aria-label="Current dose ${i}" ${current?'checked':''}></td>`;
+}
+function number(el) {
+  if(!el.validity.valid) throw Error('Check '+(el.getAttribute('aria-label')||el.parentNode.textContent)+' and enter a value from '+el.min+' to '+(el.max||'a valid integer')+'.');
+  return el.valueAsNumber;
+}
+function read() {
+  const rows=Array.from($('counts').rows,r=>Array.from(r.querySelectorAll('input')));
+  const labels=rows.map(r=>r[0].value.trim());
+  if(labels.includes('')||new Set(labels).size!==labels.length) throw Error('Enter a unique label for each dose.');
+  const [hx,hm,x,m]=[1,2,3,4].map(j=>rows.map(r=>number(r[j])));
+  const mask=rows.map(r=>r[5].checked),c=rows.findIndex(r=>r[6].checked);
+  const opts=Object.fromEntries(parameters.map(([id])=>[id,number($(id))]));
+  Object.assign(opts,{borrowingMode:$('mode').value,safetyGuard:$('safety').checked,coherenceGuard:$('coherence').checked});
+  const design=new E.ICFO(hx,hm,opts.phi,opts);
+  const post=design.posterior(x,m);
+  return {labels,hx,hm,x,m,mask,c,opts,design,post};
+}
+const table=(headers,rows)=>`<div class="scroll"><table><thead><tr>${headers.map(h=>'<th>'+h+'</th>').join('')}</tr></thead><tbody>${rows.map(row=>'<tr>'+row.map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')}</tbody></table></div>`;
+const legend=items=>'<div class="legend">'+items.map(([label,color])=>`<span><i style="background:${color}"></i>${esc(label)}</span>`).join('')+'</div>';
+const svg=(title,w,h,body)=>`<div class="scroll"><svg role="img" aria-label="${esc(title)}" viewBox="0 0 ${w} ${h}"><title>${esc(title)}</title>${body}</svg></div>`;
+const text=(x,y,t,anchor='middle')=>`<text x="${x}" y="${y}" text-anchor="${anchor}">${esc(t)}</text>`;
+const bar=(x,y,w,h,color)=>`<rect x="${x}" y="${y}" width="${w}" height="${Math.max(0,h)}" rx="2" fill="${color}"/>`;
+const line=(x,y,u,v,color,dash='')=>`<line x1="${x}" y1="${y}" x2="${u}" y2="${v}" stroke="${color}" stroke-width="1.5" stroke-dasharray="${dash}"/>`;
+function bars(title,labels,a,b,maxB,notes=[]) {
+  const w=Math.max(460,40+labels.length*104),step=(w-40)/labels.length;
+  let body='';
+  labels.forEach((l,i)=>{
+    const x=20+step*(i+.5);
+    for(const [v,k,color,scale] of [[a[i],-1,blue,1],[b[i],1,teal,maxB]]) {
+      const h=119*v/scale;
+      const center=x+21*k;
+      body+=bar(center-15,146-h,30,h,color)+text(center,138-h,fmt(v,2));
+    }
+    body+=text(x,165,l)+text(x,182,notes[i]||'');
+  });
+  return svg(title,w,190,body+line(16,146,w-16,146,slate));
+}
+function curve(labels,series,rules,mask=[],mtd=-1) {
+  const w=Math.max(mask.length?820:460,labels.length*100),h=mask.length?270:190;
+  const step=(w-48)/labels.length,X=i=>36+(i+.5)*step,Y=v=>h-32-(h-50)*v;
+  let body='';
+  labels.forEach((l,i)=>{
+    if(mask[i]) body+=bar(X(i)-step/2,8,step,h-36,'#fce9e3');
+    body+=text(X(i),h-10,l);
+  });
+  for(const v of [0,.25,.5,.75,1]) body+=line(36,Y(v),w-12,Y(v),'#e4ebf1')+text(30,Y(v)+4,v*100+'%','end');
+  for(const [v,color] of rules) body+=line(36,Y(v),w-12,Y(v),color,'6 4');
+  for(const [values,color] of series) {
+    let last;
+    values.forEach((v,i)=>{
+      if(v==null) return;
+      if(last!=null) body+=line(X(last),Y(values[last]),X(i),Y(v),color);
+      body+=`<circle cx="${X(i)}" cy="${Y(v)}" r="5" fill="${color}" stroke="white"><title>${esc(labels[i])} · ${fmt(v)}</title></circle>`;
+      last=i;
+    });
+  }
+  if(mtd>=0) body+=`<text x="${X(mtd)}" y="${Y(series.at(-1)[0][mtd])+8}" text-anchor="middle" style="font-size:26px;fill:${gold};stroke:white;stroke-width:1">★</text>`;
+  return svg('DLT probabilities by dose',w,h,body);
+}
+function render(s) {
+  const {design,labels,hx,hm,x,m,c,mask,post,opts:o}=s;
+  const {phi,tauElim}=o;
+  const pending=!mask[0] && (mask[c] || !m[c]);
+  const d=mask[0] || pending?{...design.weights(x,m),next_dose:-1,eliminated:mask}:design.decision(c,x,m,mask);
+  const next=d.next_dose,out=d.eliminated,removed=out[c];
+  const action=pending?(mask[c]?'Select an eligible dose':'Awaiting current data'):next<0?'Stop trial':removed?'Eliminate & de-escalate':next<c?'De-escalate':next===c?'Stay':'Escalate';
+  const coherence=removed?'Safety override':!o.coherenceGuard?'Off':!m[c]?'Awaiting data':x[c]/m[c]===phi?'Stay only':x[c]/m[c]>phi?'No escalation':'No de-escalation';
+  const baseline=new E.CFO(phi,{tauElim});
+  const ref=pending||mask[0]?null:baseline.decision(c,x,m,mask);
+  const refMask=ref?ref.eliminated:mask;
+  const dest=ref?.next_dose;
+  const reference=!ref?action:dest<0?'Stop trial':
+    (ref.eliminated[c]?'Eliminate':dest<c?'De-escalate':dest===c?'Stay':'Escalate')+' → '+labels[dest];
+  const cards=[['iCFO action',action],['iCFO next dose',labels[next]??'None'],['CFO (no history)',reference],['Global concordance ω̃G',fmt(d.omega_g)],['Current weight ω̃C',fmt(d.omega[c])],['Clinical coherence',coherence]];
+  const means=post.map(v=>v.mean),borrow=post.map(v=>v.borrowed);
+  const head=['Dose','BF rₖ','Local ω̃L','Weight ω̃ₖ','Borrowed ESS','Mean DLT','Current tail','iCFO tail','Status'];
+  const rows=labels.map((l,i)=>[l,...[d.bf[i],d.local[i],d.omega[i],borrow[i],means[i],post[i].current,post[i].tail].map(v=>fmt(v)),out[i]?'Eliminated':m[i]?'Treated':'Untreated']);
+  summary=['iCFO | Current dose '+labels[c]+' | Target '+phi+' | Cutoff '+tauElim,...cards.map(a=>a.join('  ')),head.join('\t'),...rows.map(r=>r.join('\t'))].join('\n');
+  const cap=Math.max(1,...design.cap);
+  $('diagnostics').innerHTML=`<div class="cards">${cards.map(([a,b],i)=>`<div class="kpi ${!i&&removed?'alert':''}"><small>${a}</small><b>${esc(b)}</b></div>`).join('')}</div>
+    <div class="charts"><article><h2>Historical borrowing</h2>
+    ${legend([['Weight (0 to 1)',blue],['Borrowed ESS (0 to '+cap+')',teal]])}
+    ${bars('Borrowing by dose',labels,d.omega,borrow,cap,hm.map(n=>n?'':'m₀ = 0 · unstudied'))}</article>
+    <article><h2>Posterior toxicity</h2>
+    ${legend([['Mean DLT',blue],['Pr(p > φ)',teal],['Target '+phi,gold],['Cutoff '+tauElim,red]])}
+    ${curve(labels,[[means,blue],[post.map(v=>v.tail),teal]],[[phi,gold],[tauElim,red]])}</article></div>
+    <article><div class="row"><h2>DSMB diagnostics</h2><button id="copy">Copy DSMB summary</button></div>${table(head,rows)}
+    <small>Both tails measure Pr(p > φ). CFO uses current counts and prior exclusions without borrowing or a coherence guard. Record new exclusions before the next review.</small></article>`;
+  $('copy').onclick=()=>copy(summary,$('copy'));
+  const fit=design.selection(x,m,out);
+  const obs=x.map((y,i)=>m[i]?y/m[i]:null);
+  $('selection').innerHTML=`<div class="banner row"><span>iCFO Recommended MTD · ${esc(labels[fit.mtd]??'No dose selected')}</span>
+    <span class="badge">CFO (no history) MTD: ${esc(labels[baseline.finish(x,m,refMask).mtd]??'No dose selected')}</span></div>
+    <article><h2>Dose–toxicity curve</h2>${legend([['Observed',slate],['iCFO mean',blue],['Weighted PAVA',teal],['Target '+phi,gold],['Eliminated','#f9d7ce']])}
+    ${curve(labels,[[obs,slate],[means,blue],[fit.fitted,teal]],[[phi,gold]],out,fit.mtd)}</article>
+    <article><h2>Weighted isotonic regression</h2>
+    <p>${fit.fallback?'No treated level borrows. The CFO fallback uses adjusted rates and inverse variance weights.':'The fit weights each posterior mean by current N plus borrowed ESS.'} Only treated, eligible doses enter the fit. Exclusions include the current safety decision.</p>
+    ${table(['Dose','DLTs / N','Observed','iCFO mean','Borrowed ESS','Fit input','Weight','PAVA','Status'],labels.map((l,i)=>[l,x[i]+' / '+m[i],fmt(obs[i]),fmt(means[i]),fmt(borrow[i]),fmt(fit.means[i]),fmt(fit.weights[i]),fmt(fit.fitted[i]),out[i]?'Eliminated':i===fit.mtd?'MTD':m[i]?'Eligible':'Untreated']))}</article>`;
+  protocol=`The trial will use the informative calibration-free odds design (iCFO) with a target dose-limiting toxicity (DLT) probability of ${phi}. The ordered doses are ${labels.join(', ')}. Historical DLT counts and sample sizes in the same order are ${hx.map((v,i)=>v+'/'+hm[i]).join(', ')}. A denominator of zero indicates no historical data.
+
+At each dose, the reference prior is Beta(${phi}, ${Number((1-phi).toPrecision(12))}). The historical component adds the historical DLT and non-DLT counts in proportion to their frequencies, with a maximum contribution of ${o.mMax} patients per dose. ${o.borrowingMode==='local_only'?'Local-only borrowing fixes the global probability at 1 and ignores the configured global prior of '+o.piG+'.':'The prior probability of global concordance is '+o.piG+'.'} Conditional on global concordance, the prior probability of local concordance is ${o.piL} at each historically studied dose. Cumulative data update the mixture weights through beta-binomial marginal likelihoods.
+
+After at least three evaluable patients at the current dose, the study team will exclude that dose and all higher doses if ${o.safetyGuard?'either the current-only or the iCFO posterior probability':'the iCFO posterior probability'} that toxicity exceeds ${phi} reaches ${tauElim}. If the lowest dose is excluded, enrollment will stop without an MTD. Otherwise, the next cohort will receive the dose immediately below the excluded current dose.
+
+For an eligible dose, the design compares ordered posterior odds for adjacent dose pairs with the CFO thresholds for their sample sizes. A vote requires odds strictly above the threshold. ${o.coherenceGuard?'The observed cumulative DLT rate precludes escalation at or above target and de-escalation at or below target.':'No coherence restriction applies.'} A single permitted vote moves the next cohort one level in that direction. With two votes or none, the dose remains unchanged.
+
+At trial completion, the design fits nondecreasing posterior means across treated, eligible doses by weighted isotonic regression. The weight equals the current sample size plus the posterior expected historical contribution. If no treated dose borrows, the design uses the CFO selection rule with adjusted estimates (x + 0.05)/(m + 0.1) and inverse variance weights. The dose with fitted toxicity closest to ${phi} is selected as the maximum tolerated dose (MTD), adding 10⁻¹⁰ times the one-based dose number to each estimate to resolve ties.`;
+  $('protocol').textContent=protocol;
+  renderGuide(o);
+}
+
+function download(name,content,type) {
+  const link=document.createElement('a');
+  link.href=URL.createObjectURL(new Blob([content],{type}));
+  link.download=name; link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+}
+async function copy(value,button) {
+  try {await navigator.clipboard.writeText(value);}
+  catch {
+    const area=document.createElement('textarea');
+    area.value=value; document.body.append(area); area.select();
+    const ok=document.execCommand('copy'); area.remove();
+    if(!ok) {window.prompt('Copy this text',value);return;}
+  }
+  const old=button.innerText; button.innerText='Copied';
+  setTimeout(()=>button.innerText=old,1400);
+}
+
+let guide='';
+function renderGuide({phi,tauElim,safetyGuard,coherenceGuard}) {
+  const stages=[
+    ['1. Safety guard','Pr(p_c > φ) ≥ τ_elim',safetyGuard?'Current or iCFO posterior':'iCFO posterior only','m_c ≥ 3 → eliminate c…J'],
+    ['2. Two-level borrowing','Bayes factors r_k',$('mode').value==='local_only'?'Local only · ω̃_G = 1':'Global concordance ω̃_G','ω̃_k = ω̃_G × ω̃_{L,k}'],
+    ['3. Odds voting + coherence','O_L vs γ_L and O_R vs γ_R',coherenceGuard?'Apply observed-rate guard':'Observed-rate guard off','Move one dose or stay'],
+    ['4. Final MTD (PAVA)','Weighted isotonic fit','Weights m_k + ω̃_k M_k^cap','Select closest to φ']
+  ];
+  const mathLabel=s=>s.replace(/_\{([^}]+)\}|_(elim|[a-zA-Z])/g,(_,group,symbol)=>
+    '<tspan baseline-shift="sub" style="font-size:10px">'+(group||symbol)+'</tspan>')
+    .replace('^cap','<tspan baseline-shift="super" style="font-size:10px">cap</tspan>');
+  $('workflow').innerHTML=stages.map(([title,...lines],i)=>{
+    const x=2+232*i;
+    return '<rect x="'+x+'" y="9" width="218" height="135" rx="9" fill="'+(i%2?'#edf5fc':'#e8f7f4')+'"/>'+
+      text(x+109,39,title).replace('<text ','<text class="stage" font-weight="bold" ')+
+      lines.map((v,j)=>mathLabel(text(x+109,68+24*j,v))).join('')+
+      (i===3?'':'<path fill="'+navy+'" d="M'+(x+218)+' 75h7v-4l7 6-7 6v-4h-7Z"/>');
+  }).join('');
+  const bounds=E.safetyEliminationTable(phi,tauElim);
+  const a=['Patients treated m_c',...bounds.map(r=>r.m)];
+  const b=['Eliminate if DLTs x_c ≥',...bounds.map(r=>r.xElim??'—')];
+  $('boundaries').innerHTML=table(a,[b]);
+  const note='φ = '+phi+' · τ_elim = '+tauElim+'. '+(safetyGuard?
+    'iCFO eliminates the current and higher doses when either the current count reaches this boundary or the borrowing-adjusted posterior tail reaches τ_elim.':
+    'The current-data guard is off. Only the borrowing-adjusted posterior tail triggers elimination in iCFO.')+
+    (b.includes('—')?' A dash means no DLT count reaches the cutoff.':'');
+  $('safetyNote').textContent=note;
+  $('copySafety').onclick=()=>copy([note,a.join('\t'),b.join('\t')].join('\n'),$('copySafety'));
+  guide='\n\n## iCFO decision workflow\n\n'+$('workflow').outerHTML+
+    '\n\n'+stages.map(([title,...lines])=>title+' — '+lines.join(' · ')).join('\n')+
+    '\n\n## Current-data safety elimination boundaries\n\n'+note+'\n\n'+
+    [a,a.map(()=>'---'),b].map(row=>'| '+row.join(' | ')+' |').join('\n')+'\n';
+}
+
+function probabilityCell(row,value) {
+  const cell=row.insertCell(row.cells.length-2);
+  cell.innerHTML='<input type="number" min="0" max="1" step="any" required>';
+  cell.firstChild.value=value;
+}
+function addScenario(name,p,target='auto') {
+  const row=$('truth').insertRow();
+  row.innerHTML='<td><input aria-label="Scenario name" maxlength="60"></td>'+
+    '<td><select aria-label="True MTD"></select></td><td><button aria-label="Remove scenario">×</button></td>';
+  row.querySelector('input').value=name;
+  row.dataset.target=target;
+  p.forEach(v=>probabilityCell(row,v));
+  row.querySelector('button').onclick=()=>{
+    const selected=$('trialScenario').selectedIndex;
+    const index=row.sectionRowIndex;
+    row.remove();
+    if(index<selected) $('trialScenario').selectedIndex=selected-1;
+    updateScenarios();
+  };
+}
+function syncColumns(labels) {
+  $('truthHead').innerHTML='<tr>'+['Scenario name',...labels,'True MTD',''].map(l=>'<th>'+esc(l)+'</th>').join('')+'</tr>';
+  for(const row of $('truth').rows) {
+    while(row.cells.length>labels.length+3) row.deleteCell(row.cells.length-3);
+    while(row.cells.length<labels.length+3) probabilityCell(row,row.cells[row.cells.length-3].firstChild.value);
+    labels.forEach((l,i)=>row.cells[i+1].firstChild.setAttribute('aria-label','DLT probability at '+l));
+    const select=row.querySelector('select'),previous=select.value||row.dataset.target;
+    select.innerHTML='<option value="auto">Closest to φ</option><option value="-1">No MTD</option>'+
+      labels.map((l,i)=>'<option value="'+i+'">'+esc(l)+'</option>').join('');
+    select.value=Number(previous)>=labels.length?'auto':previous;
+  }
+}
+function scenarioName(row) {
+  return row.cells[0].firstChild.value.trim()||'Scenario '+(row.sectionRowIndex+1);
+}
+function scenario(row,phi) {
+  const p=Array.from(row.querySelectorAll('input[type=number]'),number);
+  const value=row.querySelector('select').value;
+  const dist=p.map(v=>Math.abs(v-phi));
+  const target=value==='auto'?dist.findIndex(t=>t<=Math.min(...dist)+Number.EPSILON):Number(value);
+  return {name:scenarioName(row),p,target};
+}
+function resetRun() {
+  version++;
+  $('run').disabled=false;
+  $('status').textContent=''; $('results').replaceChildren();
+  document.querySelector('progress').value=0;
+}
+function updateScenarios() {
+  resetRun();
+  const rows=Array.from($('truth').rows),select=$('trialScenario'),index=select.selectedIndex;
+  select.replaceChildren(...rows.map((row,i)=>new Option(scenarioName(row),i)));
+  select.selectedIndex=Math.max(0,Math.min(index,rows.length-1));
+  $('addScenario').disabled=rows.length>=8;
+  rows.forEach(row=>row.querySelector('button').disabled=rows.length===1);
+  trace();
+}
+function refresh() {
+  resetRun();
+  $('piG').disabled=$('mode').value==='local_only';
+  $('error').textContent='';
+  $('remove').disabled=$('counts').rows.length<=1;
+  try {
+    const s=read();
+    syncColumns(s.labels);
+    render(s);
+    updateScenarios();
+  } catch(e) {
+    $('error').textContent=e.message;
+    for(const id of ['diagnostics','selection','protocol','workflow','boundaries','safetyNote','trajectory']) $(id).replaceChildren();
+  }
+  for(const id of ['copyProtocol','copySafety','download','run','trace','addScenario']) {
+    $(id).disabled=!!$('error').textContent||(id==='addScenario'&&$('truth').rows.length>=8);
+  }
+}
+function change() {
+  $('scenario').textContent='Custom trial';
+  refresh();
+}
+$('load').onclick=load;
+$('compute').onclick=()=>{refresh();if(!$('error').textContent) $('diagnostics').scrollIntoView({block:'nearest'});};
+$('add').onclick=()=>{
+  const rows=$('counts').rows,i=rows.length;
+  append('d'+(i+1),0,0,0,0,false);
+  rows[i].cells[5].firstChild.checked=rows[i-1].cells[5].firstChild.checked;
+  change();
+};
+$('remove').onclick=()=>{
+  $('counts').deleteRow(-1);
+  if(!document.querySelector('input[name=current]:checked')) $('counts').lastElementChild.cells[6].firstChild.checked=true;
+  change();
+};
+$('counts').oninput=e=>{
+  if(e.target.type==='checkbox') {
+    const i=e.target.closest('tr').sectionRowIndex;
+    Array.from($('counts').rows).forEach((r,j)=>{
+      if(e.target.checked?j>=i:j<=i) r.cells[5].firstChild.checked=e.target.checked;
+    });
+  }
+  change();
+};
+document.querySelector('aside').oninput=e=>{if(e.target.id!=='preset') refresh();};
+$('simulation').oninput=e=>{
+  resetRun();
+  if(['size','cohorts'].includes(e.target.id)) trace();
+};
+$('truth').oninput=updateScenarios;
+$('addScenario').onclick=()=>{
+  const n=$('truth').rows.length;
+  addScenario('Scenario '+(n+1),Array.from($('truth').rows[n-1].querySelectorAll('input[type=number]'),el=>el.value));
+  refresh();
+};
+$('trace').onclick=$('trialScenario').onchange=trace;
+$('trialSeed').oninput=()=> $('trajectory').replaceChildren();
+$('copyProtocol').onclick=()=>copy(protocol,$('copyProtocol'));
+$('download').onclick=()=>download('icfo-protocol.md','# Statistical methods\n\n'+protocol+guide,'text/markdown');
+function openTab(i) {
+  document.querySelectorAll('section').forEach((s,j)=>s.hidden=j!==i);
+  document.querySelectorAll('nav button').forEach((b,j)=>b.setAttribute('aria-pressed',j===i));
+  $('title').textContent=['Cohort decision & DSMB diagnostics','Operating characteristics','Final MTD selection','Protocol template & user guide'][i];
+}
+document.querySelectorAll('nav button').forEach((b,i)=>b.onclick=()=>openTab(i));
+
+
+function dimensions() {
+  const cohortSize=number($('size')),ncohort=number($('cohorts'));
+  if(cohortSize*ncohort>60) throw Error('For interactive simulation, use at most 60 patients per trial.');
+  return {cohortSize,ncohort};
+}
+const bank=(p,{cohortSize,ncohort},random)=>p.map(()=>Array.from({length:ncohort*cohortSize},random));
+function pathChart(labels,trials,weights=false) {
+  const title=weights?'Dynamic borrowing weights':'Cohort-by-cohort dose trajectory';
+  const ticks=weights?['0.00','0.25','0.50','0.75','1.00']:labels;
+  const n=Math.max(...trials.map(t=>t.steps.length));
+  const left=18+Math.max(...ticks.map(l=>l.length))*7;
+  const w=Math.max(390,left+30+24*(n-1)),h=Math.max(236,48+ticks.length*26);
+  const X=i=>n===1?(left+w-20)/2:left+i*(w-left-20)/(n-1);
+  const Y=v=>ticks.length===1?h/2:h-42-(h-62)*v/(ticks.length-1);
+  let body=ticks.map((l,i)=>line(left-6,Y(i),w-10,Y(i),'#dae6ee')+text(left-12,Y(i)+4,l,'end')).join('');
+  for(let i=0;i<n;i++) body+=text(X(i),h-22,i+1);
+  body+=text((left+w-20)/2,h-4,'Cohort');
+  const series=weights?[[trials[0],'omega_g',navy],[trials[0],'omega_c',teal]]:
+    [[trials[0],'dose',teal],[trials[1],'dose',blue]];
+  let marks='';
+  series.forEach(([trial,key,color],j)=>{
+    let prev;
+    trial.steps.forEach((step,i)=>{
+      const x=X(i),y=Y(step[key]*(weights?4:1));
+      if(i) body+=line(X(i-1),prev,x,y,color,!weights&&j?'6 4':'');
+      prev=y;
+      const tip=weights?fmt(step[key]):labels[step.dose]+' · '+step.dlts+' DLTs · '+step.action;
+      marks+='<g><title>Cohort '+(i+1)+' · '+esc(tip)+'</title>';
+      if(!weights&&step.dlts) marks+='<circle cx="'+x+'" cy="'+y+'" r="'+(j?8:10)+'" fill="none" stroke="'+red+'" stroke-width="1.7"/>';
+      marks+=(!weights&&j?'<rect x="'+(x-3)+'" y="'+(y-3)+'" width="6" height="6" fill="'+color+'"/>':
+        '<circle cx="'+x+'" cy="'+y+'" r="'+(j?3:5.5)+'" fill="'+color+'"/>')+'</g>';
+    });
+  });
+  const items=weights?[['Global ω̃G',navy],['Active dose ω̃c',teal]]:[['● iCFO',teal],['■ CFO · dashed',blue],['≥1 DLT · ring',red]];
+  return '<div class="panel"><h4>'+title+'</h4>'+legend(items)+svg(title,w,h,body+marks).replace('<svg ','<svg style="min-width:'+w+'px" ')+
+    (weights?'':'<small>Final MTD · '+trials.map((t,i)=>(i?'CFO ':'iCFO ')+esc(labels[t.mtd]??'None')).join(' / ')+'</small>')+'</div>';
+}
+function trace() {
+  try {
+    const {labels,design,opts}=read(),dims=dimensions();
+    const {p}=scenario($('truth').rows[$('trialScenario').selectedIndex],opts.phi);
+    const U=bank(p,dims,E.mulberry32(number($('trialSeed'))));
+    const trials=[design,new E.CFO(opts.phi,{tauElim:opts.tauElim})].map(d=>E.traceTrial(d,p,{...dims,U}));
+    const outcome=t=>t.early_stop?'None (early stop)':esc(labels[t.mtd]??'None');
+    $('trajectory').innerHTML='<div class="badge">iCFO MTD: '+outcome(trials[0])+' | CFO MTD: '+outcome(trials[1])+
+      ' | Final ω̃G: '+fmt(trials[0].steps.at(-1).omega_g)+'</div><div class="charts">'+
+      pathChart(labels,trials)+pathChart(labels,trials,true)+'</div>';
+  } catch(e) { $('trajectory').textContent=e.message; }
+}
+const headers=['Scenario','True MTD','Design','PCS %','OverSel %','MTD alloc. %','Overdose alloc. %','Risk≥50 %','Early stop %','Avg N','Mean ω̃','Mean ω̃G'];
+function metrics(r,k) {
+  const n=r.m.reduce((a,b)=>a+b),over=r.m.slice(k+1).reduce((a,b)=>a+b,0);
+  return [100*(k===r.mtd),100*(r.mtd>k),100*(r.m[k]||0)/n,100*over/n,100*(2*over>=n),
+    100*r.early_stop,n,r.mean_omega_treated,r.final_omega_g];
+}
+
+function summaryChart(rows,config,index,title) {
+  const colors=[teal,blue,gold],names=config.names.slice(0,index===6?2:3);
+  const stride=30+config.names.length*21;
+  let body='';
+  config.scenarios.forEach(({name},i)=>{
+    const y=i*stride;
+    const caption=name.length>39?name.slice(0,38)+'…':name;
+    body+='<g><title>'+esc(name)+'</title>'+text(5,y+16,(i+1)+'. '+caption,'start')+'</g>';
+    names.forEach((_,j)=>{
+      const v=rows[i*config.names.length+j][index],top=y+24+21*j;
+      body+=bar(6,top,350,14,'#edf3f7')+bar(6,top,3.5*v,14,colors[j])+text(405,top+12,fmt(v,1)+'%','end');
+    });
+  });
+  return '<div class="panel"><h4>'+title+'</h4>'+legend(names.map((n,j)=>[n,colors[j]]))+
+    svg(title,414,stride*config.scenarios.length,body)+'</div>';
+}
+function results(rows,config) {
+  const display=rows.map(r=>[...r.slice(0,3),...r.slice(3).map((v,i)=>fmt(v,i>=7?3:1))]);
+  $('results').innerHTML='<article><div class="row"><h2>Scenario results</h2><div><button id="csv">Download CSV</button> <button id="json">Download JSON</button></div></div>'+
+    table(headers,display)+
+    '<small>PCS counts correct selections. OverSel counts selections above the true MTD. Risk≥50 counts trials with at least half of patients above the MTD. With no MTD, all doses count as overdoses. Mean ω̃ averages treated doses with capped history within each trial, then trials with such doses. Mean ω̃G uses final weights.</small></article>'+
+    '<article><h2>Selection and exposure</h2><div class="charts">'+summaryChart(rows,config,3,'PCS (%) ↑')+
+    summaryChart(rows,config,6,'Overdose allocation (%) ↓')+'</div></article>';
+  $('results').querySelectorAll('tbody tr').forEach((tr,i)=>tr.classList.toggle('group',i%config.names.length===0));
+  const csvField=v=>{
+    const str=String(v??'');
+    return '"'+(/^\s*[=+@-]/.test(str)?"'":'')+str.replaceAll('"','""')+'"';
+  };
+  $('csv').onclick=()=>download('icfo-oc.csv','\ufeff'+[headers,...rows].map(r=>r.map(csvField).join(',')).join('\r\n'),'text/csv');
+  $('json').onclick=()=>download('icfo-oc.json',JSON.stringify({config,headers,rows},null,2),'application/json');
+}
+async function run() {
+  resetRun();
+  const id=version;
+  try {
+    const {labels,hx,hm,design,opts}=read(),dims=dimensions();
+    const scenarios=Array.from($('truth').rows,row=>scenario(row,opts.phi));
+    const seed=number($('seed')),reps=+$('reps').value;
+    const designs=[design,new E.CFO(opts.phi,{tauElim:opts.tauElim})],names=['iCFO','CFO'];
+    if($('local').checked) {
+      designs.push(new E.ICFO(hx,hm,opts.phi,{...opts,borrowingMode:'local_only'}));
+      names.push('iCFO (Local-Only)');
+    }
+    $('run').disabled=true;
+    const rows=[],total=scenarios.length*reps;
+    let done=0;
+    for(const {name,p,target} of scenarios) {
+      const random=E.mulberry32(seed);
+      const sums=designs.map(()=>Array(9).fill(0)),counts=designs.map(()=>Array(9).fill(0));
+      let trial=0;
+      while(trial<reps) {
+        $('status').textContent=done+' / '+total+' matched trials';
+        await new Promise(resolve=>setTimeout(resolve,0));
+        if(id!==version) return;
+        const end=performance.now()+18;
+        do {
+          const U=bank(p,dims,random);
+          designs.forEach((d,i)=>{
+            metrics(d.simulateTrial(p,{...dims,U}),target).forEach((v,j)=>{
+              if(v!=null) {sums[i][j]+=v; counts[i][j]++;}
+            });
+          });
+          trial++; done++;
+        } while(trial<reps && performance.now()<end);
+        document.querySelector('progress').value=done/total;
+      }
+      sums.forEach((r,i)=>rows.push([name,labels[target]??'No MTD',names[i],...r.map((v,j)=>counts[i][j]?v/counts[i][j]:null)]));
+    }
+    $('status').textContent=done+' matched trials';
+    results(rows,{labels,hx,hm,scenarios,names,opts,...dims,seed,reps,indexing:'zero-based, -1 for no MTD'});
+  } catch(e) { $('status').textContent=e.message; }
+  finally {if(id===version) $('run').disabled=false;}
+}
+$('run').onclick=run;
+openTab(0); load();

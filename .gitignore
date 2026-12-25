@@ -1,0 +1,26 @@
+# Python build and cache artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+
+# Compiled native binaries (build locally via src/icfo/build_c.py)
+*.dll
+*.so
+*.dylib
+*.lib
+*.pdb
+*.exp
+*.obj
+*.o
+
+# Generated outputs and manuscript sources (kept outside code release)
+results/
+manuscript/
+literature/
+docs/
+.DS_Store
+Thumbs.db

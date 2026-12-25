@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>iCFO · Phase I dose finding</title>
+<link rel="stylesheet" href="styles.css">
+<script defer src="icfo_engine.js"></script>
+<script defer src="app.js"></script>
+</head>
+<body>
+<aside>
+<header><svg viewBox="0 0 40 40" aria-hidden="true"><path stroke="#57d5cb" stroke-width="4" fill="none" d="M4 32h10V21h11V10h11"/><circle cx="35" cy="10" r="5" fill="white"/></svg><strong>iCFO</strong><span>Phase I<br>Dose finding</span></header>
+<div class="settings">
+<h3>Trial preset</h3>
+<select id="preset" aria-label="Trial preset">
+<option>Eribulin Bridging (Discordant + Partial Overlap)</option>
+<option>Edotecarin Bridging (Concordant)</option>
+<option>5-Dose Bridging Example (S1 Concordant)</option>
+</select>
+<button id="load">Load preset</button>
+<h3>Design parameters</h3>
+<div id="parameters"></div>
+<label>Borrowing mode<select id="mode"><option value="global_local">Global-Local</option><option value="local_only">Local-Only</option></select></label>
+<h3>Decision rules</h3>
+<label class="toggle">Coherence guard<input type="checkbox" checked id="coherence"></label>
+<label class="toggle">Asymmetric safety guard<input type="checkbox" checked id="safety"></label>
+<footer>100% client-side computation · no trial data leaves your browser.<br>Hosted on GitHub Pages (BobZhangHT/iCFO).</footer>
+</div></aside>
+<main>
+<nav aria-label="Workspaces">
+<button aria-pressed="true">Cohort decision</button><button>OC simulator</button><button>Final MTD</button><button>Protocol &amp; guide</button>
+</nav>
+<div class="workspace">
+<div class="row"><h1 id="title"></h1><span id="scenario"></span></div>
+<div id="error" role="alert"></div>
+<section>
+<article>
+<div class="row"><h2>Dose-level data</h2><div><button id="remove">− Remove dose</button> <button id="add">＋ Add dose</button></div></div>
+<div class="scroll"><table><thead><tr><th>Dose label</th><th>Hist. DLTs x₀</th><th>Hist. N m₀</th><th>DLTs x</th><th>Current N m</th><th>Eliminated</th><th>Current</th></tr></thead><tbody id="counts"></tbody></table></div>
+<div class="row"><small>Order doses from low to high. Enter m₀ = 0 for unstudied levels.</small><button class="primary" id="compute">Compute next-cohort decision</button></div>
+</article>
+<div id="diagnostics" aria-live="polite"></div>
+</section>
+<section hidden>
+<article>
+<div class="row"><h2>Toxicity scenarios</h2><button id="addScenario">+ Add scenario</button></div>
+<p>Enter DLT probabilities from 0 to 1. Trials start at the lowest dose with no current observations. Designs share patient outcomes by dose.</p>
+<div class="scroll"><table class="scenarios"><thead id="truthHead"></thead><tbody id="truth"></tbody></table></div>
+<div class="fields" id="simulation"></div>
+<div class="row"><button class="primary" id="run">Run all scenarios</button><progress aria-label="Batch progress" max="1" value="0"></progress><span id="status" role="status"></span></div>
+</article><div id="results"></div>
+<article><h2>Single-trial trajectory</h2>
+<div class="fields"><label>Scenario<select id="trialScenario"></select></label>
+<label>Trial seed<input type="number" id="trialSeed" required min="0" max="4294967295" value="20261225"></label>
+<button id="trace" class="primary">Trace single trial</button></div>
+<div id="trajectory" aria-live="polite"></div></article>
+</section>
+<section hidden><div id="selection"></div></section>
+<section hidden>
+<article><h2>Using the dashboard</h2>
+<ol><li>Confirm dose order, historical counts and design parameters. Simulate plausible toxicity curves before fixing the protocol.</li>
+<li>At each review, update cumulative evaluable counts, mark prior exclusions and select the current dose. Check both overdose probabilities and record new exclusions before the next review.</li>
+<li>At trial close, verify the final mask and fitted estimates with the study statistician. A stopping decision leaves no selected dose.</li></ol></article>
+<article><h2>iCFO decision workflow</h2>
+<div class="scroll"><svg id="workflow" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 155" role="img" aria-label="iCFO decision workflow"></svg></div></article>
+<article><div class="row"><h2>Current-data safety elimination boundaries</h2><button id="copySafety">Copy safety table</button></div>
+<div id="boundaries"></div><p id="safetyNote"></p></article>
+<article><div class="row"><h2>Statistical methods</h2><div><button id="copyProtocol">Copy protocol text</button> <button class="primary" id="download">Download protocol (.md)</button></div></div>
+<div id="protocol"></div></article>
+</section>
+<footer>Research use only · Confirm decisions under the approved protocol with the study team.</footer>
+</div></main>
+</body></html>
