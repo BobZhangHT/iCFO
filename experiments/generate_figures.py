@@ -184,57 +184,82 @@ def weights(ax, x, y, global_weight=True, label=None):
     )[0]
 
 
+@mpl.rc_context({"font.size": 10, "axes.labelsize": 10, "axes.titlesize": 10.5})
 def fixed(f):
     fig = page(5.6)
-    names = ["Concordant", "Upward Shift", "Downward/Local", "Overall"]
-    labs = ["Concord.", "Upward\nshift", "Downward/\nlocal", "Overall"]
-    for (x, y), q, title, yl, hi in [
-        (
-            (40, 247),
-            PCS,
-            "A   Correct MTD selection",
-            "PCS (%) ↑",
-            [(g, I, 3 if g in (0, 1) else 0, 5 if g == 0 else 10) for g in range(4)],
-        ),
-        (
-            (298, 247),
-            OVER,
-            "B   Overdose allocation",
-            "Allocation (%) ↓",
-            [(1, I, -3, 4), (1, P, 1, 4)],
-        ),
-        (
-            (40, 70),
-            RISK,
-            "C   Risk of overdosing ≥ 50%",
-            "Trials (%) ↓",
-            [(0, I, -5, 3), (0, C, 6, 3), (1, I, -3, 4), (1, P, 1, 4)],
-        ),
-    ]:
-        ax = panel(fig, x, y, 211, 127, title, yl)
-        bars(ax, [(f["regimes"][k], q) for k in names], labs, hi)
-    ax = panel(fig, 298, 70, 211, 127, "D   Dynamic borrowing", "Borrowing weight")
+    concordant, upward, overall = (f["regimes"][k] for k in
+                                   ("Concordant", "Upward Shift", "Overall"))
+    ax = panel(fig, 37, 246, 199, 131, "A  Efficiency–safety frontier (S1–S12)",
+               "Concordant PCS (%) ↑")
+    ax.set(xlim=(38, 61), ylim=(47, 79), xticks=range(40, 61, 5),
+           yticks=range(50, 80, 5), xlabel="Upward-shift overdose allocation (%) ↓")
+    ax.annotate("Better", (38.6, 78), (40, 73), color="#555555",
+                arrowprops=dict(arrowstyle="->", ls="--", color="#555555"))
+    offsets = {I: (7, -3), C: (-21, -12), B: (6, 4), P: (-77, 11), R: (7, 3)}
+    for key, style in METHODS.items():
+        x = upward["methods"][key][OVER]
+        y = concordant["methods"][key][PCS]
+        point = (x["mean"], y["mean"])
+        ax.errorbar(*point, xerr=1.96*x["mcse"], yerr=1.96*y["mcse"],
+                    fmt=style.marker, color=style.color, mec=INK, mew=0.65,
+                    ms=8 if key == I else 5, capsize=1.4, ecolor=INK,
+                    elinewidth=0.75, barsabove=True, zorder=style.zorder)
+        ax.annotate(style.label, point, offsets[key], textcoords="offset points",
+                    va="center", color=NAVY if key == I else INK,
+                    weight="bold" if key == I else "normal")
+        if key == R:
+            s9 = f["fixed"]["S9"]["methods"][R][PCS]["mean"]
+            ax.annotate(f"(S9 PCS: {decimal(s9)}%)", point, (7, -9),
+                        textcoords="offset points", va="center", color="#555555")
+
+    ax = panel(fig, 333, 246, 178, 131, "B  Paired gains of iCFO (±1.96 MCSE)")
+    ax.title.set_x(0.36)
+    ax.set(xlim=(-25, 26), ylim=(-0.5, 4.05), xticks=range(-20, 21, 10),
+           xlabel="Paired difference (percentage points)")
+    ax.grid(False)
+    ax.axvline(0, ymax=0.88, color="#555555", ls="--", lw=0.9)
+    rows = [(concordant, PCS, "Concordant\nPCS ↑"), (overall, PCS, "Overall PCS ↑"),
+            (upward, OVER, "Upward\nOver Alloc ↓"), (upward, RISK, "Upward\nRisk ≥ 50% ↓")]
+    ax.set_yticks([3, 2, 1, 0], [label for _, _, label in rows])
+    for key, shift in [(C, 0.21), (P, -0.21)]:
+        style = METHODS[key]
+        for j, (group, metric, _) in enumerate(rows):
+            v = group["contrasts"][f"iCFO - {key}"][metric]
+            value, err = v["mean"], 1.96*v["mcse"]
+            y = 3-j+shift
+            ax.barh(y, value, height=0.31, label=None if j else "vs. "+style.label,
+                    **fill(style))
+            ax.errorbar(value, y, xerr=err, fmt="none", color=INK,
+                        capsize=2, lw=1, zorder=12)
+            sign = 1 if value >= 0 else -1
+            ax.annotate(("+" if sign > 0 else "−")+decimal(abs(value)),
+                        (value+sign*err, y), (3*sign, 0), textcoords="offset points",
+                        va="center", ha="left" if sign > 0 else "right")
+    ax.legend(loc="upper center", ncols=2, columnspacing=1, handlelength=1.2,
+              handletextpad=0.4, frameon=False, borderaxespad=0)
+
+    ax = panel(fig, 37, 64, 208, 127, "C  Overall S1–S12 performance", "Percent")
+    bars(ax, [(overall, PCS), (overall, RISK)], ["Overall PCS ↑", "Overall Risk ≥ 50% ↓"],
+         [(g, k, -4 if k == I else 7, 9 if k == I else 4)
+          for g in range(2) for k in (I, C)])
+    ax.set(xlim=(-0.52, 1.52), ylim=(0, 77))
+    ax = panel(fig, 292, 64, 221, 127, "D  Dynamic borrowing across S1–S12", "Borrowing weight")
     for j, l in enumerate(["Concordant", "Upward shift", "Downward/local"]):
         ax.axvspan(
             0.5 + 4 * j, 4.5 + 4 * j, color=["#e9f2f9", "#fcf0df", "#e8f4ee"][j], lw=0
         )
-        ax.text(2.5 + 4 * j, 0.99, l, ha="center", va="center")
+        ax.text(2.5 + 4 * j, 0.96, l.replace("/", "/\n"), ha="center", va="center")
     x = np.arange(1, 13)
-    for key, flag in [("Mean_Omega_G", True), ("Mean_Omega", False)]:
-        weights(
-            ax, x, [f["fixed"][f"S{i}"]["methods"][I][key]["mean"] for i in x], flag
-        )
+    curves = []
+    for key, flag, label in [("Mean_Omega_G", True, "Global " + GLOBAL),
+                             ("Mean_Omega", False, "Marginal " + LOCAL)]:
+        values = [f["fixed"][f"S{i}"]["methods"][I][key]["mean"] for i in x]
+        curves.append(weights(ax, x, values, flag, label))
     ax.set(xlim=(0.5, 12.5), ylim=(0, 1.08), yticks=np.arange(0, 0.9, 0.2))
-    ax.set_xticks(x, [f"S{i}" for i in x], rotation=45)
-    note(
-        fig,
-        259,
-        34,
-        "A–C   Whiskers show ±1.96 MCSE.      D   ● Global "
-        + GLOBAL
-        + "     □ Mean marginal "
-        + LOCAL,
-    )
+    ax.set_xticks(x, [f"S{i}" for i in x], rotation=90)
+    note(fig, 140, 30, "A–C   Whiskers show ±1.96 MCSE.")
+    fig.legend(handles=curves, loc="center", bbox_to_anchor=(0.75, 30 / (72*5.6)),
+               ncols=2, frameon=False, borderpad=0, handlelength=2, columnspacing=1.4)
     legend(fig)
     return fig
 
@@ -638,10 +663,14 @@ def main():
             OUT / (name + ".png"),
             OUT / "grayscale" / (name + ".png"),
         )
+        if name == "fig1_fixed_oc":
+            gray = OUT / (name + "_gray.png")
         fig.savefig(pdf)
         fig.savefig(png)
         with Image.open(png) as im:
             im.convert("L").save(gray, dpi=(DPI, DPI))
+            if name == "fig1_fixed_oc":
+                (OUT / "grayscale" / png.name).write_bytes(gray.read_bytes())
             size = im.size
         manifest[name] = {
             "inches": list(fig.get_size_inches()),

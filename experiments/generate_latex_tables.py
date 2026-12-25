@@ -1,6 +1,6 @@
 """Render published estimates without running simulations."""
 from dataclasses import asdict
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP
 import json
 from pathlib import Path
 import sys
@@ -15,8 +15,6 @@ METRICS = ("PCS (%)", "OverSel (%)", "MTD_Allo (%)", "Over_Allo (%)",
            "Risk_Over50 (%)", "EarlyStop (%)")
 HEAD = ["PCS", "OverSel", "MTD Alloc", "Over Alloc", r"Risk$\ge$50", "EarlyStop"]
 WEIGHTS = r"$\bar{\tilde{\omega}}$ / $\bar{\tilde{\omega}}_G$"
-STOP = "EarlyStop, stopping with dose~1 eliminated and no MTD declared. "
-COMMON = STOP + r"Abbreviations and directional arrows match Table~\ref{tab:fixed-regimes}. "
 DASH = "---"
 
 
@@ -53,14 +51,8 @@ def emit(name, title, spec, body, note, source):
     if index.startswith("S"):
         lines.append(rf"\renewcommand{{\thetable}}{{{index}}}")
     lines += [rf"\caption{{{title}.}}\label{{tab:{label}}}\smallskip",
-              r"\def\baselinestretch{1}\scriptsize\setlength{\tabcolsep}{0pt}",
-              r"\renewcommand{\arraystretch}{1}",
-              r"\ifdim\linewidth<420pt \fontfamily{ptm}\selectfont\fi",
-              r"\ifdim\linewidth<480pt \fontsize{7}{8}\selectfont\fi"]
-    if index.startswith("S"):
-        lines += [r"\footnotesize\renewcommand{\arraystretch}{1.25}"]
-    else:
-        lines.append(r"\ifdim\textheight<650pt \fontsize{7}{8}\selectfont\fi")
+              r"\singlespacing\small\setlength{\tabcolsep}{3pt}",
+              r"\renewcommand{\arraystretch}{" + ("1.18" if index.startswith("S") else "1.15") + "}"]
     lines += [tabular(spec),
               r"\toprule", *body, r"\bottomrule", r"\end{tabular*}\par\smallskip",
               r"\parbox{\linewidth}{\raggedright Note: " + note + "}",
@@ -82,12 +74,7 @@ def number(value, digits=1):
 
 
 def estimates(record, avg):
-    cells = []
-    for metric in METRICS:
-        v = record[metric]
-        cell = number(v["mean"])
-        cell += f' ({number(v["mcse"])})'
-        cells.append(cell)
+    cells = [number(record[metric]["mean"]) for metric in METRICS]
     if avg:
         cells.append(number(record["Avg_N"]["mean"], 2))
     weights = [number(record[k]["mean"], 3) if k in record else DASH
@@ -96,25 +83,49 @@ def estimates(record, avg):
     return cells
 
 
-def operating(name, title, groups, note, source):
+def bound(records):
+    maximum = max(r[m]["mcse"] for r in records for m in METRICS)
+    return str(Decimal(str(maximum)).quantize(Decimal("0.1"), rounding=ROUND_CEILING))
+
+
+def operating(name, title, groups, source):
     index = name.split("_")[0]
     avg = index != "1"
     spec = "l" + "r" * (7 + avg)
     units = [r"(\%)" + (rf" $\{arrow}arrow$" if arrow else "")
              for arrow in ("up", "down", "up", "down", "down", "")]
-    body = [row("Method", *HEAD, *(["Avg $N$"] if avg else []), WEIGHTS),
-            row("", *units, *([""] * (1 + avg))), r"\midrule"]
+    if avg:
+        body = [row("", "", "Over", "MTD", "Over", "", "Early", "Avg", ""),
+                row("Method", "PCS", "Sel", "Alloc", "Alloc", HEAD[4], "Stop", "$N$", WEIGHTS)]
+    else:
+        body = [row("Method", *HEAD, WEIGHTS)]
+    body.extend([row("", *units, *([""] * (1 + avg))), r"\midrule"])
+    means, paired = [], []
     for i, (group, data) in enumerate(groups):
         if i:
             body.append(r"\midrule")
         body.append(panel(group, len(spec)))
+        means.append(list(data["methods"].values()))
         for key, record in data["methods"].items():
             body.append(row(method(key), *estimates(record, avg)))
         body.append(r"\addlinespace[2pt]")
         contrasts = data["contrasts"]
         keys = contrasts if index == "3" else ("iCFO - CFO", "iCFO - iBOIN(PESS=6)")
         for key in keys:
+            paired.append(contrasts[key])
             body.append(row(method(key), *estimates(contrasts[key], avg)))
+    if index == "1":
+        regime = bound(r for group in means[:-1] for r in group)
+        note = (rf"MCSEs (percentage points) are $\le {regime}$ for regime means, "
+                rf"$\le {bound(means[-1])}$ for overall means and $\le {bound(paired)}$ "
+                r"for paired differences. Arrows indicate the preferred direction.")
+    else:
+        upper = bound(r for group in means for r in group)
+        prefix = "Cluster-robust MCSEs" if index == "2" else "MCSEs"
+        context = ("Each cluster comprises all trials on one curve." if index == "2" else
+                   "Simulations use assumed Japanese toxicity curves.")
+        note = (rf"{prefix} (percentage points) are $\le {upper}$ for means and "
+                rf"$\le {bound(paired)}$ for paired differences. {context}")
     emit(name, title, spec, body, note, source)
 
 
@@ -131,17 +142,13 @@ def main_tables(d, real):
               rf"and across all twelve fixed scenarios ($R={reps}$ per scenario, "
               rf"$\phi={s.phi:.2f}$, $N={3*s.ncohort}$)",
               regimes(d["regimes"]),
-              r"PCS, correct selection; MTD, maximum tolerated dose; OverSel, selection above MTD; "
-              r"MTD/Over Alloc, allocation at/above MTD; Risk$\ge$50, half or more above MTD; "
-              + STOP +
-              r"Arrows favor higher ($\uparrow$) or lower ($\downarrow$) values; parentheses give Monte Carlo standard errors; percentage contrasts use points.",
               "regimes")
     operating("2_random_regimes",
               "Operating characteristics of seven designs across "
               f"{a['random_curves']:,} random Clertant--O'Quigley dose--toxicity curves per bridging regime "
               f"with {a['random_trials_per_curve']} trials per curve",
               ((key.replace('_', ' ').title(), d["random"][key]) for key in RANDOM_REGIMES),
-              COMMON + "Parentheses give cluster-robust Monte Carlo standard errors by curve.", "random")
+              "random")
     groups = []
     for drug, s in REAL_BRIDGING_TRIALS.items():
         trial = real["trials"][drug]
@@ -152,7 +159,7 @@ def main_tables(d, real):
     operating("3_real_redesigns",
               "Prospective operating characteristics of six designs in "
               f"{real['reps']:,} matched simulations per Japanese bridging trial redesign for eribulin and edotecarin",
-              groups, COMMON + "Simulations use assumed Japanese toxicity curves.", "trials/*/prospective")
+              groups, "trials/*/prospective")
 
 
 def dose_label(s):
