@@ -238,12 +238,12 @@ def fixed(f):
     ax.legend(loc="upper center", ncols=2, columnspacing=1, handlelength=1.2,
               handletextpad=0.4, frameon=False, borderaxespad=0)
 
-    ax = panel(fig, 37, 64, 208, 127, "C  Overall S1–S12 performance", "Percent")
-    bars(ax, [(overall, PCS), (overall, RISK)], ["Overall PCS ↑", "Overall Risk ≥ 50% ↓"],
-         [(g, k, -4 if k == I else 7, 9 if k == I else 4)
-          for g in range(2) for k in (I, C)])
-    ax.set(xlim=(-0.52, 1.52), ylim=(0, 77))
-    ax = panel(fig, 292, 64, 221, 127, "D  Dynamic borrowing across S1–S12", "Borrowing weight")
+    ax = panel(fig, 37, 74, 208, 117, "C  MTD patient allocation (%) ↑", "Percent")
+    bars(ax, [(concordant, MTD), (upward, MTD)],
+         ["Concordant\n(S1–S4)", "Upward shift\n(S5–S8)"],
+         [(0, I, 0, 5), (0, C, 3, 5), (1, I, -2, 8), (1, P, 1, 19)])
+    ax.set(xlim=(-0.52, 1.52), ylim=(0, 62))
+    ax = panel(fig, 292, 74, 221, 117, "D  Dynamic borrowing across S1–S12", "Borrowing weight")
     for j, l in enumerate(["Concordant", "Upward shift", "Downward/local"]):
         ax.axvspan(
             0.5 + 4 * j, 4.5 + 4 * j, color=["#e9f2f9", "#fcf0df", "#e8f4ee"][j], lw=0

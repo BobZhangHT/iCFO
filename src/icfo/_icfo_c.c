@@ -271,6 +271,21 @@ int icfo_select_mtd_icfo(double phi, const double *v, const double *w,
   }
   return k;
 }
+int icfo_select_mtd_cfo(double phi, const I *x, const I *m, const I *elim,
+                        int j, double tau) {
+  double v[MAXJ], w[MAXJ];
+  I mask[MAXJ];
+  int unsafe = 0;
+  for (int i = 0; i < j; i++) {
+    double a = x[i] + phi, b = (m[i] - x[i]) + (1 - phi), t = m[i] + 1.;
+    if (m[i] >= 3 && icfo_betaincc(a, b, phi) >= tau)
+      unsafe = 1;
+    mask[i] = elim[i] || unsafe;
+    v[i] = a / t;
+    w[i] = t * t * (t + 1) / (a * b);
+  }
+  return icfo_select_mtd_icfo(phi, v, w, m, mask, j);
+}
 int icfo_select_mtd_boin(double phi, const I *x, const I *m, const I *elim,
                          int j) {
   double v[MAXJ], w[MAXJ];
@@ -367,24 +382,36 @@ static int eliminate(int j, int c, I *e, int unsafe) {
       e[i] = 1;
   return e[0] ? -1 : (e[c] ? c - 1 : c);
 }
+static void screen_icfo(const Design *s, const I *m, I *e, const Dose *q, Weight g) {
+  for (int i = 0; i < s->j; i++) {
+    if (e[i] || m[i] < 3)
+      continue;
+    Dose a = q[i];
+    double tail = icfo_betaincc(a.u, a.v, s->phi);
+    double w = exp(g.on + a.local.on),
+           off = exp(add(g.off, g.on + a.local.off));
+    if ((s->safety && tail >= s->tau) ||
+        w * icfo_betaincc(a.a, a.b, s->phi) + off * tail >= s->tau) {
+      eliminate(s->j, i, e, 1);
+      break;
+    }
+  }
+}
 int icfo_step_c(const Design *s, int c, const I *x, const I *m, I *e) {
   Dose q[MAXJ];
   Weight g = evidence(s, x, m, q);
-  Dose a = q[c];
   double p = s->phi;
-  int unsafe = 0;
-  if (m[c] >= 3) {
-    double tail = icfo_betaincc(a.u, a.v, p);
-    unsafe = (!s->hist || s->safety) && tail >= s->tau;
-    if (!unsafe && s->hist) {
-      double w = exp(g.on + a.local.on),
-             off = exp(add(g.off, g.on + a.local.off));
-      unsafe = w * icfo_betaincc(a.a, a.b, p) + off * tail >= s->tau;
-    }
+  if (s->hist)
+    screen_icfo(s, m, e, q, g);
+  else
+    eliminate(s->j, c, e, m[c] >= 3 && icfo_betaincc(q[c].u, q[c].v, p) >= s->tau);
+  if (e[0])
+    return -1;
+  if (e[c]) {
+    while (e[c])
+      c--;
+    return c;
   }
-  int k = eliminate(s->j, c, e, unsafe);
-  if (k != c)
-    return k;
   int guard = s->guard && m[c];
   double rate = guard ? (double)x[c] / m[c] : 0;
   int l = 0, r = 0;
@@ -408,9 +435,13 @@ int boin_step_c(const Design *s, int c, const I *x, const I *m, I *e) {
 }
 static int finish(const Design *s, const I *x, const I *m, const I *e,
                   double *out) {
+  I screened[MAXJ];
   if (s->hist) {
     Dose q[MAXJ];
     Weight g = evidence(s, x, m, q);
+    memcpy(screened, e, s->j * sizeof(I));
+    screen_icfo(s, m, screened, q, g);
+    e = screened;
     double v[MAXJ], w[MAXJ], sum = 0;
     int n = 0;
     out[0] = exp(g.on);
@@ -429,7 +460,7 @@ static int finish(const Design *s, const I *x, const I *m, const I *e,
     if (s->pava && sum)
       return icfo_select_mtd_icfo(s->phi, v, w, m, e, s->j);
   }
-  return icfo_select_mtd_boin(s->phi, x, m, e, s->j);
+  return icfo_select_mtd_cfo(s->phi, x, m, e, s->j, s->tau);
 }
 void blrm_posterior_c(const Design *s, const I *x, const I *m, double *out,
                       double *work) {
@@ -546,7 +577,9 @@ static int batch(BATCH, int method) {
     if (method == 2) {
       e[j] = select_blrm(s, c, m, e, post, 1);
       stats[0] = post[3 * j];
-    } else
+    } else if (method == 1)
+      e[j] = icfo_select_mtd_boin(s->phi, x, m, e, j);
+    else
       e[j] = finish(s, x, m, e, stats);
     e[j + 1] = e[0];
   }

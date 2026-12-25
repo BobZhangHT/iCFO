@@ -1,0 +1,13 @@
+{
+  "next": [
+    ["escalate", 0, [0,0,0], [3,0,0], 1, [false,false,false]],
+    ["stay", 0, [1,0,0], [3,0,0], 0, [false,false,false]],
+    ["de-escalate", 1, [1,2,0], [3,3,0], 0, [false,false,false]],
+    ["eliminate", 1, [0,3,0], [3,3,0], 0, [false,true,true]],
+    ["stop", 0, [3,0,0], [3,0,0], -1, [true,true,true]]
+  ],
+  "mtd": [
+    [0.30, [0,0,2,3], [3,3,6,3], 2],
+    [0.20, [1,1], [12,3], 1]
+  ]
+}

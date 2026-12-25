@@ -223,8 +223,9 @@ function review({design,x,m,mask,c}) {
   const start=!m.some(Boolean)&&!mask[0];
   const pending=!start&&!mask[0]&&(mask[c]||!m[c]);
   const d=start||pending||mask[0]
-    ?{...design.weights(x,m),next_dose:start?0:-1,eliminated:mask}
+    ?{...design.weights(x,m),next_dose:start?0:-1,eliminated:mask.slice()}
     :design.decision(c,x,m,mask);
+  if(pending) design.screen(x,m,d.eliminated,d);
   return {start,pending,d};
 }
 // Exclusions always form a suffix. Its first index is enough to restore it.
@@ -295,7 +296,7 @@ function render(s,decision=review(s)) {
   const total=m.reduce((a,b)=>a+b,0);
   $('scenario').textContent=trialName()+' · N = '+total;
   const next=d.next_dose,out=d.eliminated,removed=out[c];
-  const action=start?'Start at lowest dose':pending?(mask[c]?'Select an eligible dose':'Awaiting current data'):next<0?'Stop trial':removed?'Eliminate & de-escalate':next<c?'De-escalate':next===c?'Stay':'Escalate';
+  const action=start?'Start at lowest dose':out[0]?'Stop trial':pending?(removed?'Select an eligible dose':'Awaiting current data'):removed?'Eliminate & de-escalate':next<c?'De-escalate':next===c?'Stay':'Escalate';
   const coherence=removed?'Safety override':!o.coherenceGuard?'Off':!m[c]?'Awaiting data':x[c]/m[c]===phi?'Stay only':x[c]/m[c]>phi?'No escalation':'No de-escalation';
   const baseline=new E.CFO(phi,{tauElim});
   const ref=start||pending||mask[0]?null:baseline.decision(c,x,m,mask);
@@ -325,7 +326,7 @@ function render(s,decision=review(s)) {
     ${legend([['Mean DLT',blue],['Pr(p > φ)',teal],['Target '+phi,gold],['Cutoff '+tauElim,red]])}
     ${curve(labels,[[means,blue],[post.map(v=>v.tail),teal]],[[phi,gold],[tauElim,red]])}</article></div>
     <article><div class="row"><h2>DSMB diagnostics</h2><div><button id="copy">Copy DSMB summary</button> <button id="printDsmb">Print / Save PDF</button></div></div>${table(head,rows)}
-    <small>${start?'Before enrollment, weights equal the global prior times the dose-specific local prior. Doses without capped history receive zero weight. ':''}Both tails measure Pr(p > φ). CFO uses current counts and prior exclusions without borrowing or a coherence guard. Recording a cohort carries forward new iCFO exclusions.</small></article>`;
+    <small>${start?'Before enrollment, weights equal the global prior times the dose-specific local prior. Doses without capped history receive zero weight. ':''}Both tails measure Pr(p > φ). At each review and final selection, iCFO checks every treated dose with m_k ≥ 3 and permanently excludes the lowest newly unsafe dose and all higher doses. CFO uses current counts and prior exclusions without borrowing or a coherence guard. Recording a cohort carries forward new iCFO exclusions.</small></article>`;
   $('printDsmb').onclick=()=>window.print();
   $('copy').onclick=()=>copy(summary,$('copy'));
   if(!total) {
@@ -338,18 +339,18 @@ function render(s,decision=review(s)) {
     <article><h2>Dose–toxicity curve</h2>${legend([['Observed',slate],['iCFO mean',blue],['Weighted PAVA',teal],['Target '+phi,gold],['Eliminated','#f9d7ce']])}
     ${curve(labels,[[obs,slate],[means,blue],[fit.fitted,teal]],[[phi,gold]],out,fit.mtd)}</article>
     <article><h2>Weighted isotonic regression</h2>
-    <p>${fit.fallback?'No treated level borrows. The CFO fallback uses adjusted rates and inverse variance weights.':'The fit weights each posterior mean by current N plus borrowed ESS.'} Only treated, eligible doses enter the fit. Exclusions include the current safety decision.</p>
+    <p>${fit.fallback?'No treated level borrows. CFO uses the Beta(φ, 1 − φ) prior and weights each posterior mean (x + φ)/(m + 1) by its inverse posterior variance.':'The fit weights each posterior mean by current N plus borrowed ESS.'} Only treated, eligible doses enter the fit. Exclusions include the current safety decision.</p>
     ${table(['Dose','DLTs / N','Observed','iCFO mean','Borrowed ESS','Fit input','Weight','PAVA','Status'],labels.map((l,i)=>[l,x[i]+' / '+m[i],fmt(obs[i]),fmt(means[i]),fmt(borrow[i]),fmt(fit.means[i]),fmt(fit.weights[i]),fmt(fit.fitted[i]),out[i]?'Eliminated':i===fit.mtd?'MTD':m[i]?'Eligible':'Untreated']))}</article>`;
   }
   protocol=trialName()+'\n\n'+(o.mMax===0&&!o.coherenceGuard?'The historical cap is zero and the coherence guard is off. Decisions follow standard CFO.\n\n':'')+`The trial will use the informative calibration-free odds design (iCFO) with a target dose-limiting toxicity (DLT) probability of ${phi}. The ordered doses are ${labels.join(', ')}. Historical DLT counts and sample sizes in the same order are ${hx.map((v,i)=>v+'/'+hm[i]).join(', ')}. A denominator of zero indicates no historical data.
 
 At each dose, the reference prior is Beta(${phi}, ${Number((1-phi).toPrecision(12))}). The historical component adds the historical DLT and non-DLT counts in proportion to their frequencies, with a maximum contribution of ${o.mMax} patients per dose. ${o.borrowingMode==='local_only'?'Local-only borrowing fixes the global probability at 1 and ignores the configured global prior of '+o.piG+'.':'The prior probability of global concordance is '+o.piG+'.'} Conditional on global concordance, the prior probability of local concordance is ${o.piL} at each historically studied dose. Cumulative data update the mixture weights through beta-binomial marginal likelihoods.
 
-After at least three evaluable patients at the current dose, the study team will exclude that dose and all higher doses if ${o.safetyGuard?'either the current-only or the iCFO posterior probability':'the iCFO posterior probability'} that toxicity exceeds ${phi} reaches ${tauElim}. If the lowest dose is excluded, enrollment will stop without an MTD. Otherwise, the next cohort will receive the dose immediately below the excluded current dose.
+Before each cohort assignment and final MTD selection, the study team will review every eligible dose with at least three evaluable patients (m_k ≥ 3). A dose is unsafe if ${o.safetyGuard?'either the current-only or the iCFO posterior probability':'the iCFO posterior probability'} that toxicity exceeds ${phi} reaches ${tauElim}. The team will permanently exclude the lowest newly unsafe dose and all higher doses. If no dose remains, the trial stops without an MTD. If the current dose is excluded and enrollment continues, the next cohort receives the highest remaining dose.
 
 For an eligible dose, the design compares ordered posterior odds for adjacent dose pairs with the CFO thresholds for their sample sizes. A vote requires odds strictly above the threshold. ${o.coherenceGuard?'The observed cumulative DLT rate precludes escalation at or above target and de-escalation at or below target.':'No coherence restriction applies.'} A single permitted vote moves the next cohort one level in that direction. With two votes or none, the dose remains unchanged.
 
-At trial completion, the design fits nondecreasing posterior means across treated, eligible doses by weighted isotonic regression. The weight equals the current sample size plus the posterior expected historical contribution. If no treated dose borrows, the design uses the CFO selection rule with adjusted estimates (x + 0.05)/(m + 0.1) and inverse variance weights. The dose with fitted toxicity closest to ${phi} is selected as the maximum tolerated dose (MTD), adding 10⁻¹⁰ times the one-based dose number to each estimate to resolve ties.`;
+At trial completion, the design fits nondecreasing posterior means across treated, eligible doses by weighted isotonic regression. The weight equals the current sample size plus the posterior expected historical contribution. If no treated dose borrows, CFO uses the Beta(φ, 1 − φ) prior and weights each posterior mean (x + φ)/(m + 1) by its inverse posterior variance. The dose with fitted toxicity closest to ${phi} is selected as the maximum tolerated dose (MTD), adding 10⁻¹⁰ times the one-based dose number to each estimate to resolve ties.`;
   $('protocol').textContent=protocol;
   renderGuide(o);
 }
@@ -375,7 +376,7 @@ async function copy(value,button) {
 let guide='';
 function renderGuide({phi,tauElim,safetyGuard,coherenceGuard}) {
   const stages=[
-    ['1. Safety guard','Pr(p_c > φ) ≥ τ_elim',safetyGuard?'Current or iCFO posterior':'iCFO posterior only','m_c ≥ 3 → eliminate c…J'],
+    ['1. Screen all m_k ≥ 3',safetyGuard?'Either tail ≥ τ_elim':'iCFO tail ≥ τ_elim','Exclude the lowest unsafe','dose and all higher doses'],
     ['2. Two-level borrowing','Bayes factors r_k',$('mode').value==='local_only'?'Local only · ω̃_G = 1':'Global concordance ω̃_G','ω̃_k = ω̃_G × ω̃_{L,k}'],
     ['3. Odds voting + coherence','O_L vs γ_L and O_R vs γ_R',coherenceGuard?'Apply observed-rate guard':'Observed-rate guard off','Move one dose or stay'],
     ['4. Final MTD (PAVA)','Weighted isotonic fit','Weights m_k + ω̃_k M_k^cap','Select closest to φ']
@@ -391,11 +392,11 @@ function renderGuide({phi,tauElim,safetyGuard,coherenceGuard}) {
       (i===3?'':'<path fill="'+navy+'" d="M'+(x+218)+' 75h7v-4l7 6-7 6v-4h-7Z"/>');
   }).join('');
   const bounds=E.safetyEliminationTable(phi,tauElim);
-  const a=['Patients treated m_c',...bounds.map(r=>r.m)];
-  const b=['Eliminate if DLTs x_c ≥',...bounds.map(r=>r.xElim??'—')];
+  const a=['Patients treated m_k',...bounds.map(r=>r.m)];
+  const b=['Eliminate if DLTs x_k ≥',...bounds.map(r=>r.xElim??'—')];
   $('boundaries').innerHTML=table(a,[b]);
   const note='φ = '+phi+' · τ_elim = '+tauElim+'. '+(safetyGuard?
-    'iCFO eliminates the current and higher doses when either the current count reaches this boundary or the borrowing-adjusted posterior tail reaches τ_elim.':
+    'At each dose with m_k ≥ 3, either the DLT boundary or the iCFO tail cutoff triggers exclusion of that dose and all higher doses.':
     'The current-data guard is off. Only the borrowing-adjusted posterior tail triggers elimination in iCFO.')+
     (b.includes('—')?' A dash means no DLT count reaches the cutoff.':'');
   $('safetyNote').textContent=note;

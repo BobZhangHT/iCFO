@@ -147,16 +147,27 @@ class ICFO(CFO):
                                     self._tail(k, y, n, global_pair, p), w*self.cap[k]))
         return result
 
+    def _screen(self, x, m, eliminated, global_pair, local):
+        # A change in global concordance can move an inactive dose across the cutoff.
+        for k, n in enumerate(m):
+            if eliminated[k] or n < 3:
+                continue
+            y, n = int(x[k]), int(n)
+            if ((self.safety_guard and self.unsafe(k, y, n)) or
+                    self._tail(k, y, n, global_pair, local[k]) >= self.tau_elim):
+                eliminated[k:] = True
+                break
+
     def step(self, c, x, m, eliminated, backend=None):
         if (native.use_c(self, backend) and log_odds_ratio_joint4 is _default_odds
                 and "vote" not in vars(self) and "log_gamma" not in vars(self)):
             return native.icfo_step_c(self, c, x, m, eliminated)
-        if not self.active:
-            return super().step(c, x, m, eliminated, backend="python")
         global_pair, local = self._posterior_weights(x, m)
-        y, n = int(x[c]), int(m[c])
-        unsafe = n >= 3 and ((self.safety_guard and self.unsafe(c, y, n)) or
-                             self._tail(c, y, n, global_pair, local[c]) >= self.tau_elim)
+        self._screen(x, m, eliminated, global_pair, local)
+        if eliminated[0]:
+            return -1
+        if eliminated[c]:
+            return next(j for j in range(c-1, -1, -1) if not eliminated[j])
 
         def joint_vote(side, k, y1, n1, y2, n2):
             logs = _joint_logs(global_pair, local[k], local[k+1])
@@ -168,10 +179,14 @@ class ICFO(CFO):
             log_or = log_odds_ratio_joint4(self.phi, states, side=side, log_weights=logs)
             return _vote(log_or, self.log_gamma(side, k, n1, n2))
 
-        return self._transition(c, x, m, eliminated, unsafe, joint_vote)
+        return self._transition(c, x, m, eliminated, False, joint_vote if self.active else self.vote)
 
-    def finish(self, x, m, eliminated):
-        omega, g, _ = self.weights(x, m)
+    def finish(self, x, m, eliminated=None):
+        global_pair, local = self._posterior_weights(x, m)
+        eliminated = np.zeros(len(m), bool) if eliminated is None else np.array(eliminated, bool)
+        self._screen(x, m, eliminated, global_pair, local)
+        g = global_pair.probability
+        omega = g*np.array([p.probability for p in local])
         eligible = (np.asarray(m) > 0) & (self.cap > 0)
         if self.mtd_mode == "icfo_pava" and omega[eligible].any():
             means = [self._mean(k, int(x[k]), int(m[k]), w)

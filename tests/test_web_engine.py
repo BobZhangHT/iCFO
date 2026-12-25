@@ -376,7 +376,7 @@ def test_tab3_independent_cfo_mask():
         const app=require('fs').readFileSync('web/app.js','utf8');
         const ctx={window:{ICFOEngine:E},document};
         require('vm').runInNewContext(app.replace('openTab(0); load();',''),ctx);
-        const hx=[0,2],hm=[3,3],x=[0,5],m=[3,9],design=new E.ICFO(hx,hm);
+        const hx=[0,2],hm=[3,3],x=[0,5],m=[6,9],design=new E.ICFO(hx,hm);
         ctx.render({design,hx,hm,x,m,c:1,labels:['d1','d2'],mask:[false,false],
                     post:design.posterior(x,m),opts:{phi:.3,tauElim:.95,safetyGuard:true}});
         return elements.selection.innerHTML;
@@ -543,3 +543,60 @@ def test_trial_traces():
                                                [g, weights[c]], atol=1e-10, rtol=0)
                 else:
                     assert step["omega_g"] == step["omega_c"] == 0
+
+
+@needs_node
+def test_ma1_inactive_dose_crosses_cutoff():
+    result, = js("""() => {
+        const d=new E.ICFO([0,5],[6,6],.30,{mMax:6,piG:.5,piL:.8,tauElim:.95});
+        const x=[0,0],m=[0,0],steps=[];
+        let mask=[false,false],c=0;
+        for(const y of [1,0,2,0,0]){
+            x[c]+=y;
+            m[c]+=3;
+            const r=d.decision(c,x,m,mask);
+            steps.push([c,r.next_dose,r.eliminated,d.posterior(x,m)[1].tail]);
+            c=r.next_dose;
+            mask=r.eliminated;
+        }
+        const fresh=[false,false];
+        const final=d.selection([3,0],[3,3],fresh);
+        return {steps,mtd:final.mtd,fresh};
+    }""", [None])
+    steps = result["steps"]
+    assert [v[0] for v in steps] == [0, 0, 1, 0, 0]
+    assert [v[1] for v in steps] == [0, 1, 0, 0, 0]
+    assert [v[2] for v in steps] == [[False, False]]*3 + [[False, True]]*2
+    assert steps[2][3] < .95
+    assert steps[3][3] == pytest.approx(.9520, abs=5e-5)
+    assert result["mtd"] == -1
+    assert result["fresh"] == [False, False]
+
+
+CFO_CASES = json.loads((ROOT / "tests/cfo_cases.json").read_text())
+
+
+@needs_node
+@pytest.mark.parametrize("action,c,x,m,nxt,expected", CFO_CASES["next"])
+def test_web_cfo_next_cohort(action, c, x, m, nxt, expected):
+    result, = js("([c,x,m])=>new E.CFO(.3).decision(c,x,m)", [[c, x, m]])
+    assert result["next_dose"] == nxt, action
+    assert result["eliminated"] == expected
+
+
+@needs_node
+@pytest.mark.parametrize("phi,x,m,expected", CFO_CASES["mtd"])
+def test_web_shiny_cfo_mtd(phi, x, m, expected):
+    result, = js("""([p,x,m])=>{
+        const c=new E.CFO(p), d=new E.ICFO(x,m,p,{mMax:0});
+        const boin=[E.BOIN,E.iBOIN,E.iBOINR].map(D=>new D(p,x.map(()=>p),3).finish(x,m).mtd);
+        return [c.selection(x,m),d.selection(x,m),E.selectMtdCfo(p,x,m),boin];
+    }""", [[phi, x, m]])
+    fit, fallback, dose, boin = result
+    assert fallback.pop("fallback") and fallback == fit
+    assert fit["mtd"] == dose == expected
+    a, b = np.array(x)+phi, np.subtract(m, x)+1-phi
+    np.testing.assert_allclose(fit["means"], a/(np.array(m)+1))
+    np.testing.assert_allclose(fit["weights"], (np.array(m)+1)**2*(np.array(m)+2)/(a*b))
+    if phi == .2:
+        assert boin == [0]*3

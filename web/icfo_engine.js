@@ -223,12 +223,21 @@ function fit(phi,means,weights,m,mask) {
   });
   return {mtd,fitted,means,weights};
 }
-function currentFit(p,x,m,mask) {
+function cfoFit(p,x,m,mask=zeros(m.length),tau=.95) {
+  const a=x.map(y=>y+p), b=m.map((n,i)=>(n-x[i])+(1-p));
+  const first=m.findIndex((n,i)=>n>=3 && tail(a[i],b[i],p)>=tau);
+  const excluded=mask.slice();
+  if(first>=0) excluded.fill(true,first);
+  return fit(p,a.map((v,i)=>v/(m[i]+1)),
+    m.map((n,i)=>(n+1)**2*(n+2)/(a[i]*b[i])),m,excluded);
+}
+const selectMtdCfo=(...args)=>cfoFit(...args).mtd;
+function boinFit(p,x,m,mask=zeros(m.length)) {
   return fit(p,x.map((y,i)=>(y+.05)/(m[i]+.1)),
     m.map((n,i)=>(n+.1)**2*(n+1.1)/((x[i]+.05)*(n-x[i]+.05))),m,mask);
 }
 const selectMtdIcfo=(...args)=>fit(...args).mtd;
-const selectMtdBoin=(...args)=>currentFit(...args).mtd;
+const selectMtdBoin=(...args)=>boinFit(...args).mtd;
 function mulberry32(seed) {
   return ()=>{
     let t=seed=(seed+0x6D2B79F5)|0;
@@ -264,10 +273,17 @@ class CFO {
     });
   }
   step(c,x,m,mask) {
-    const p=this.phi, w=this.weights(x,m);
+    const w=this.weights(x,m);
     if(m[c]>=3 && this.unsafe(c,x,m,w)) mask.fill(true,c);
+    return this.transition(c,x,m,mask,w);
+  }
+  transition(c,x,m,mask,w) {
+    const p=this.phi;
     if(mask[0]) return -1;
-    if(mask[c]) return c-1;
+    if(mask[c]) {
+      while(mask[c]) c--;
+      return c;
+    }
     const guard=this.coherenceGuard && m[c], rate=x[c]/m[c];
     const vote=(side,i)=>this.pair(side,i,x,m,w)>optimLogGamma(m[i],m[i+1],p,side);
     const left=c>0 && (!guard||rate>p) && vote('L',c-1);
@@ -284,7 +300,7 @@ class CFO {
     const eliminated=mask.slice(),next_dose=this.step(c,x,m,eliminated);
     return {next_dose,eliminated,early_stop:next_dose===-1,...this.weights(x,m)};
   }
-  selection(x,m,mask) {return currentFit(this.phi,x,m,mask);}
+  selection(x,m,mask) {return cfoFit(this.phi,x,m,mask,this.tauElim);}
   selectMtd(x,m,mask=zeros(m.length)) {return this.selection(x,m,mask).mtd;}
   finish(x,m,mask) {return {mtd:this.selectMtd(x,m,mask)};}
   simulateTrial(p,{seed=20261225,ncohort=8,cohortSize=3,start=0,U=null}={},steps=null) {
@@ -375,6 +391,15 @@ class ICFO extends CFO {
   unsafe(i,x,m,w) {
     return (this.safetyGuard && super.unsafe(i,x,m)) || this.dose(i,x[i],m[i],w).tail>=this.tauElim;
   }
+  screen(x,m,mask,w) {
+    const first=m.findIndex((n,i)=>!mask[i] && n>=3 && this.unsafe(i,x,m,w));
+    if(first>=0) mask.fill(true,first);
+  }
+  step(c,x,m,mask) {
+    const w=this.weights(x,m);
+    this.screen(x,m,mask,w);
+    return this.transition(c,x,m,mask,w);
+  }
   pair(side,i,x,m,w) {
     const g=w.global,l=w.locals[i],r=w.locals[i+1];
     if(g.on===-Infinity || (l.on===-Infinity && r.on===-Infinity)) return super.pair(side,i,x,m);
@@ -383,9 +408,12 @@ class ICFO extends CFO {
     const u=this.base(x[i],m[i]),v=this.base(x[i+1],m[i+1]);
     return logOddsRatioJoint4(this.phi,[a.concat(b),a.concat(v),u.concat(b),u.concat(v)],logs,side);
   }
-  selection(x,m,mask) {
-    const post=this.posterior(x,m);
-    if(!post.some((v,i)=>m[i] && v.borrowed)) return {...currentFit(this.phi,x,m,mask),fallback:true};
+  selection(x,m,mask=zeros(m.length)) {
+    const w=this.weights(x,m);
+    mask=mask.slice();
+    this.screen(x,m,mask,w);
+    const post=x.map((y,i)=>this.dose(i,y,m[i],w));
+    if(!post.some((v,i)=>m[i] && v.borrowed)) return {...super.selection(x,m,mask),fallback:true};
     return fit(this.phi,post.map(v=>v.mean),post.map((v,i)=>v.borrowed+m[i]),m,mask);
   }
 }
@@ -410,6 +438,7 @@ class BOIN extends CFO {
     check(p<1/1.4 && skeleton.length===this.s.length && skeleton.every(v=>v>=0&&v<=1)
       && this.s.every(v=>Number.isInteger(v)&&v>=0),'BOIN requires φ < 1/1.4 and valid priors.');
   }
+  selection(x,m,mask) {return boinFit(this.phi,x,m,mask);}
   base(y,n) {return [1+y,1+n-y];}
   step(i,x,m,mask) {
     counts(x,m); check(!this.q.length || this.q.length===m.length);
@@ -433,7 +462,7 @@ class iBOINR extends iBOIN {
   }
 }
 const api={traceTrial,safetyEliminationTable,betaln,betainc,betaincc,nodes,logMasses,logOddsRatioJoint4,optimLogGamma,
-  pavaIsotonic,selectMtdIcfo,selectMtdBoin,ICFO,CFO,BOIN,iBOIN,iBOINR,'iBOIN-R':iBOINR,mulberry32};
+  pavaIsotonic,selectMtdIcfo,selectMtdCfo,selectMtdBoin,ICFO,CFO,BOIN,iBOIN,iBOINR,'iBOIN-R':iBOINR,mulberry32};
 if(typeof window!=='undefined') window.ICFOEngine=api;
 if(typeof module!=='undefined') module.exports=api;
 })();

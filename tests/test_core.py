@@ -16,7 +16,7 @@ from icfo import simulate_boin, simulate_cfo, simulate_iboin, simulate_icfo
 from icfo.boin import boundaries, prior_probs
 from icfo.cfo import CFO, margin_phi, optim_gamma, optim_log_gamma
 from icfo.integrals import odds_ratio_pair, prob_int_beta, prob_int_mixture
-from icfo.pava import pava_isotonic, select_mtd_boin, select_mtd_icfo
+from icfo.pava import select_mtd_cfo, pava_isotonic, select_mtd_boin, select_mtd_icfo
 from icfo import ICFO, icfo_decision
 from icfo.icfo import _joint_logs, pair_weights
 from icfo.integrals import (prob_int_joint4, odds_ratio_joint4, log_prob_int_joint4,
@@ -277,6 +277,9 @@ def test_coherence():
                 x[1], m[1] = y, n
                 mask = np.zeros(3, bool)
                 dose = rule.step(1, x, m, mask)
+                if mask[1]:
+                    assert dose == (-1 if mask[0] else 0)
+                    continue
                 if y/n >= .3:
                     assert dose <= 1
                 if y/n <= .3:
@@ -324,7 +327,7 @@ def test_decision_latency():
 
 def test_vote_uses_joint_law(monkeypatch):
     rule = ICFO([0, 3, 1], [6, 6, 6], coherence_guard=False)
-    x, m = [0, 1, 3], [3, 3, 3]
+    x, m = [0, 1, 1], [3, 3, 3]
     _, g, local = rule.weights(x, m)
     calls = []
 
@@ -494,3 +497,76 @@ def test_strict_underflow_identical_beta():
         z, q1, q2 = prob_int_beta(phi, phi, 1001, phi, 1001)
     assert z == pytest.approx(.5, abs=1e-11)
     assert 0 <= q2 <= q1 <= 1
+
+
+def test_ma1_inactive_dose_crosses_cutoff():
+    from icfo import _c_backend as native
+
+    for backend in (["python", "c"] if native.is_available() else ["python"]):
+        d = ICFO([0, 5], [6, 6], phi=.30, m_max=6, pi_g=.5, pi_l=.8,
+                 tau_elim=.95, backend=backend)
+        x, m, mask = np.zeros(2, int), np.zeros(2, int), np.zeros(2, bool)
+        c = 0
+        for i, (dose, y, nxt) in enumerate([(0, 1, 0), (0, 0, 1), (1, 2, 0),
+                                             (0, 0, 0), (0, 0, 0)], 1):
+            assert c == dose
+            x[c] += y
+            m[c] += 3
+            if i == 3:
+                assert d.posterior(x, m)[1].tail < .95
+            if i == 4:
+                assert d.posterior(x, m)[1].tail == pytest.approx(.9520, abs=5e-5)
+            c = d.step(c, x, m, mask)
+            assert c == nxt
+            assert mask.tolist() == [False, i >= 4]
+
+
+@pytest.mark.parametrize("guard", [False, True])
+def test_ma1_lower_dose_and_independent_final_screen(guard):
+    d = ICFO([0]*4, [0]*4, safety_guard=guard)
+    mask = np.zeros(4, bool)
+    assert d.step(3, [0, 3, 3, 0], [3]*4, mask) == 0
+    assert mask.tolist() == [False, True, True, True]
+    mask[:] = False
+    assert d.finish([3, 0, 0, 0], [3]*4, mask)["mtd"] == -1
+    assert not mask.any()
+    assert d.step(2, [3, 0, 0, 0], [3]*4, mask) == -1
+    assert mask.all()
+
+
+CFO_CASES = json.loads((ROOT / "tests/cfo_cases.json").read_text())
+
+
+@pytest.mark.parametrize("action,c,x,m,nxt,expected", CFO_CASES["next"])
+def test_cfo_next_cohort(action, c, x, m, nxt, expected):
+    from icfo import _c_backend as native
+    for backend in (["python", "c"] if native.is_available() else ["python"]):
+        mask = np.zeros(len(m), bool)
+        assert CFO(.3, backend=backend).step(c, x, m, mask) == nxt, action
+        assert mask.tolist() == expected
+
+
+@pytest.mark.parametrize("phi,x,m,expected", CFO_CASES["mtd"])
+def test_shiny_cfo_mtd(phi, x, m, expected):
+    from icfo import _c_backend as native
+    mask = np.zeros(len(m), bool)
+    assert select_mtd_cfo(phi, x, m) == expected
+    assert CFO(phi).finish(x, m, mask)["mtd"] == expected
+    for options in (dict(m_max=0), dict(mtd_mode="current_pava")):
+        assert ICFO(x, m, phi, **options).finish(x, m, mask)["mtd"] == expected
+    if native.is_available():
+        assert native.select_mtd_cfo(phi, x, m) == expected
+        assert native.select_mtd_boin(phi, x, m, mask) == select_mtd_boin(phi, x, m, mask)
+    if phi == .2:
+        assert select_mtd_boin(phi, x, m, mask) == 0
+    assert not mask.any()
+
+
+def test_cfo_final_screen_and_cutoff():
+    from icfo import _c_backend as native
+    for select in [select_mtd_cfo] + ([native.select_mtd_cfo] if native.is_available() else []):
+        assert select(.3, [3, 0], [3, 3]) == -1
+        assert select(.3, [0, 3, 1], [3, 3, 3]) == 0
+        assert select(.3, [0, 1], [3, 3], [False, True]) == 0
+        assert select(.3, [2], [3], tau_elim=.8) == -1
+        assert select(.3, [2], [3], tau_elim=.99) == 0

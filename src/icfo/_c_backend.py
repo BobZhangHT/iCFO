@@ -35,6 +35,7 @@ def _load():
     bind("icfo_log_odds_ratio_joint4", D, D, P, P, I, I)
     bind("icfo_pava_isotonic", None, P, P, I, P)
     bind("icfo_select_mtd_icfo", I, D, P, P, P, P, I)
+    bind("icfo_select_mtd_cfo", I, D, P, P, P, I, D)
     bind("icfo_select_mtd_boin", I, D, P, P, P, I)
     spec = ct.POINTER(_Design)
     for family in ("icfo", "cfo", "boin", "blrm"):
@@ -159,6 +160,13 @@ def select_mtd_icfo(phi, post_means, eff_weights, m, eliminated):
         raise ValueError("Expected positive weights")
     return _lib.icfo_select_mtd_icfo(phi, v.ctypes.data, w.ctypes.data,
                                      n.ctypes.data, e.ctypes.data, j)
+
+
+def select_mtd_cfo(phi, x, m, eliminated=None, *, tau_elim=.95):
+    x, m = _counts(x, m)
+    e = np.zeros_like(m) if eliminated is None else _vector(eliminated, len(m), np.int32)
+    return _lib.icfo_select_mtd_cfo(phi, x.ctypes.data, m.ctypes.data,
+                                    e.ctypes.data, len(m), tau_elim)
 
 
 def select_mtd_boin(phi, x, m, eliminated):

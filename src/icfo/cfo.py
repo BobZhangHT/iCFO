@@ -9,7 +9,7 @@ from scipy.stats import binom
 from ._trial import simulate
 from . import _c_backend as native
 from .integrals import _ratio, log_odds_ratio_pair
-from .pava import select_mtd_boin
+from .pava import select_mtd_cfo
 
 
 def margin_phi(y, n, lower, upper):
@@ -154,8 +154,8 @@ class CFO:
                  vote("R", c, x[c], m[c], x[c+1], m[c+1]))
         return c + int(right) - int(left)
 
-    def finish(self, x, m, eliminated):
-        return dict(mtd=select_mtd_boin(self.phi, x, m, eliminated))
+    def finish(self, x, m, eliminated=None):
+        return dict(mtd=select_mtd_cfo(self.phi, x, m, eliminated, tau_elim=self.tau_elim))
 
 
 @lru_cache(64)

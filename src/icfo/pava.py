@@ -1,5 +1,6 @@
 """Weighted isotonic regression and zero-based dose selection."""
 import numpy as np
+from scipy.special import betaincc
 
 
 def pava_isotonic(values, weights):
@@ -23,6 +24,17 @@ def select_mtd_icfo(phi, post_means, eff_weights, m, eliminated):
         return -1
     fitted = pava_isotonic(np.asarray(post_means)[idx], np.asarray(eff_weights)[idx])
     return int(idx[np.argmin(abs(fitted + 1e-10*(idx+1) - phi))])
+
+
+def select_mtd_cfo(phi, x, m, eliminated=None, *, tau_elim=.95):
+    """Screen all treated doses and fit the CFO Beta(phi, 1-phi) means."""
+    x, m = np.asarray(x, float), np.asarray(m, float)
+    a, b = x + phi, (m - x) + (1 - phi)
+    unsafe = (m >= 3) & (betaincc(a, b, phi) >= tau_elim)
+    mask = np.logical_or.accumulate(unsafe)
+    if eliminated is not None:
+        mask |= np.asarray(eliminated, bool)
+    return select_mtd_icfo(phi, a/(m+1), (m+1)**2*(m+2)/(a*b), m, mask)
 
 
 def select_mtd_boin(phi, x, m, eliminated):
