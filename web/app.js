@@ -12,7 +12,7 @@ const curves=[
 ];
 const navy='#0f3d5e';
 const parameters=[
-  ['phi','Target DLT rate φ',.30,.001,.999],
+  ['phi','Target DLT rate φ',.30,0,1],
   ['mMax','Historical ESS cap Mₘₐₓ',6,0,1000],
   ['piG','Global prior πɢ',.5,0,1],
   ['piL','Local prior πʟ',.8,0,1],
@@ -27,27 +27,138 @@ const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll
 const fmt=(v,d=3)=>v==null?'—':v.toFixed(d);
 const blue='#0072b2',teal='#00867b',red='#bf492d',slate='#74899c',gold='#b2720b';
 let version=0,summary='',protocol='';
+let cohortLog=[];
+const trialName=()=>$('trialName').value?.trim()||'Untitled trial';
+const slug=()=>trialName().toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'-').replace(/^-|-$/g,'')||'trial';
 function load() {
-  const j=$('preset').selectedIndex,[name,labels,hx,hm,x,m,c]=presets[j];
-  const unit=j===2?'':' mg/m²';
-  $('scenario').textContent=name+' · Cohort '+(m.reduce((a,b)=>a+b)/3);
-  $('counts').replaceChildren(); $('truth').replaceChildren();
-  labels.forEach((l,i)=>append(l+unit,hx[i],hm[i],x[i],m[i],i===c));
-  for(const [title,p] of curves[j]) addScenario(title,p);
-  addScenario('All Toxic',[.45,.55,.65,.75,.85].slice(0,labels.length),-1);
-  $('trialScenario').replaceChildren();
-  parameters.forEach(([id,,value])=>$(id).value=value);
-  $('cohorts').value=j===0?6:8;
-  $('mode').value='global_local';
-  $('safety').checked=$('coherence').checked=true;
-  refresh();
+  const j=$('preset').selectedIndex;
+  const zeros=Array(5).fill(0);
+  const [name,labels,hx,hm,x,m,c]=presets[j]??[
+    j===3?'New Phase I Trial':'New First-in-Human Trial',
+    zeros.map((_,i)=>'Dose '+(i+1)),zeros,zeros,zeros,zeros,0
+  ];
+  const scenarios=curves[j]??[
+    ['Concordant',[.05,.15,.30,.45,.60]],['Upward Shift',[.15,.30,.45,.60,.75]],
+    ['Downward Shift',[.02,.08,.15,.30,.45]]
+  ];
+  const params=Object.fromEntries(parameters.map(([id,,value])=>[id,value]));
+  if(j===4) params.mMax=0;
+  restore({
+    trialName:name+(j<2?' Bridging':''),
+    params:{...params,borrowingMode:'global_local',safetyGuard:true,coherenceGuard:j!==4},
+    doses:labels.map((l,i)=>({label:l+(j<2?' mg/m²':''),hx:hx[i],hm:hm[i],x:x[i],m:m[i],current:i===c,eliminated:false})),
+    simulation:{cohortSize:3,ncohort:j===0?6:8,seed:20261225,reps:500,includeLocal:false,
+      scenarios:[...scenarios.map(([name,p])=>({name,p,target:'auto'})),
+        {name:'All Toxic',p:[.45,.55,.65,.75,.85].slice(0,labels.length),target:-1}]},
+    cohortLog:[]
+  });
 }
-function append(label,hx,hm,x,m,current) {
+function restore({trialName,params,doses,simulation,cohortLog:log}) {
+  $('trialName').value=trialName;
+  for(const [id] of parameters) $(id).value=params[id];
+  $('mode').value=params.borrowingMode;
+  $('coherence').checked=params.coherenceGuard;
+  $('safety').checked=params.safetyGuard;
+  $('counts').replaceChildren();
+  for(const d of doses) append(d.label,d.hx,d.hm,d.x,d.m,d.current,d.eliminated);
+  $('size').value=simulation.cohortSize;
+  $('cohorts').value=simulation.ncohort;
+  $('seed').value=simulation.seed;
+  $('reps').value=simulation.reps;
+  $('local').checked=simulation.includeLocal;
+  $('truth').replaceChildren();
+  $('trialScenario').replaceChildren();
+  for(const {name,p,target} of simulation.scenarios) addScenario(name,p,target);
+  $('trialSeed').value=simulation.trialSeed??simulation.seed;
+  cohortLog=log;
+  $('logN').value=3;
+  $('logDlt').value=0;
+  refresh();
+  if(simulation.trialScenario) {
+    $('trialScenario').selectedIndex=simulation.trialScenario;
+    trace();
+  }
+}
+function serializeTrial() {
+  const {labels,hx,hm,x,m,mask,c,opts}=read();
+  const scenarios=Array.from($('truth').rows,row=>{
+    const data=scenario(row,opts.phi);
+    if(row.querySelector('select').value==='auto') data.target='auto';
+    return data;
+  });
+  const state={schema:'icfo-trial-v1',trialName:$('trialName').value.trim(),params:opts,
+    doses:labels.map((label,i)=>({label,hx:hx[i],hm:hm[i],x:x[i],m:m[i],eliminated:mask[i],current:c===i})),
+    simulation:{...dimensions(),seed:number($('seed')),reps:+$('reps').value,includeLocal:$('local').checked,
+      scenarios,trialSeed:number($('trialSeed')),trialScenario:$('trialScenario').selectedIndex},cohortLog};
+  validateTrial(state);
+  return JSON.stringify(state,null,2);
+}
+function validateTrial(state) {
+  const check=(ok,field)=>{if(!ok) throw Error('Check '+field+'.');};
+  const str=(v,n)=>typeof v==='string'&&v.trim()&&v.length<=n&&!/[\x00-\x1f]/.test(v);
+  const bool=v=>typeof v==='boolean';
+  const int=(v,min=0,max=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(v)&&v>=min&&v<=max;
+  const range=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
+  check(state?.schema==='icfo-trial-v1','the trial file version (expected icfo-trial-v1)');
+  const {params:o,doses,simulation:s,cohortLog:log}=state;
+  check(str(state.trialName,80),'the trial name');
+  for(const [id,label,,min,max] of parameters) check(range(o?.[id],min,max),label);
+  check(o.phi>0&&o.phi<1,'the target rate (strictly between 0 and 1)');
+  check(['global_local','local_only'].includes(o.borrowingMode)&&bool(o.safetyGuard)&&bool(o.coherenceGuard),'decision settings');
+  check(Array.isArray(doses)&&int(doses.length,2,12),'the dose count (2–12)');
+  const J=doses.length;
+  doses.forEach((d,i)=>{
+    check(str(d?.label,36)&&int(d.m)&&int(d.x,0,d.m)&&int(d.hm)&&int(d.hx,0,d.hm)
+      &&bool(d.eliminated)&&bool(d.current)&&(!doses[i-1]?.eliminated||d.eliminated),'dose '+(i+1)+' and exclusions');
+  });
+  check(new Set(doses.map(d=>d.label.trim())).size===J&&doses.filter(d=>d.current).length===1,'dose labels and current dose');
+  check(int(s?.cohortSize,1,12)&&int(s.ncohort,1,60)&&s.cohortSize*s.ncohort<=60&&int(s.seed,0,4294967295)
+    &&[200,500,1000,2000].includes(s.reps)&&bool(s.includeLocal),'simulation settings');
+  check(Array.isArray(s.scenarios)&&int(s.scenarios.length,1,8)
+    &&int(s.trialSeed??0,0,4294967295)&&int(s.trialScenario??0,0,s.scenarios.length-1),'simulation scenarios');
+  s.scenarios.forEach((r,i)=>check(str(r?.name,60)&&Array.isArray(r.p)&&r.p.length===J
+    &&r.p.every(v=>range(v,0,1))&&(r.target==='auto'||int(r.target,-1,J-1)),'scenario '+(i+1)));
+  check(Array.isArray(log),'the cohort history');
+  log.forEach((r,i)=>{
+    check(r?.step===i+1&&str(r.doseLabel,36)&&int(r.n,1,20)&&int(r.dlts,0,r.n)
+      &&int(r.cumM,r.n)&&int(r.cumX,r.dlts,r.cumM-r.n+r.dlts),'cohort '+(i+1));
+    if(r.before!==undefined) check(int(r.before?.current,0,J-1)&&int(r.before.cut,0,J)
+      &&int(r.before.afterCut,0,r.before.cut),'undo data for cohort '+(i+1));
+  });
+}
+function deserializeTrial(json) {
+  let state;
+  try {state=JSON.parse(json);}
+  catch {throw Error('Invalid JSON. Choose a saved iCFO trial file.');}
+  validateTrial(state);
+  restore(state);
+}
+window.ICFODashboard={serializeTrial,deserializeTrial};
+function reportError(e) {
+  $('error').textContent=e.message;
+  $('error').scrollIntoView({block:'nearest'});
+}
+$('saveTrial').onclick=()=>{
+  try {
+    download('icfo-trial-'+slug()+'.json',serializeTrial(),'application/json');
+    $('error').textContent='';
+  }
+  catch(e) {reportError(e);}
+};
+$('loadTrial').onclick=()=>$('trialFile').click();
+$('trialFile').onchange=async e=>{
+  const file=e.target.files[0];
+  if(!file) return;
+  e.target.value='';
+  try {deserializeTrial(await file.text());}
+  catch(e) {reportError(Error('Could not load trial. '+e.message));}
+};
+function append(label,hx,hm,x,m,current,eliminated=false) {
   const i=$('counts').rows.length+1;
   const tr=$('counts').insertRow();
   tr.innerHTML=`<td><input aria-label="Dose ${i}" maxlength="36" value="${esc(label)}"></td>`+
     [hx,hm,x,m].map((v,k)=>`<td><input type="number" aria-label="${['Historical DLTs','Historical N','DLTs','N'][k]} dose ${i}" min="0" step="1" required value="${v}"></td>`).join('')+
-    `<td><input type="checkbox" aria-label="Eliminate dose ${i}"></td><td><input type="radio" name="current" aria-label="Current dose ${i}" ${current?'checked':''}></td>`;
+    `<td><input type="checkbox" ${eliminated?'checked':''} aria-label="Eliminate dose ${i}"></td><td><input type="radio" name="current" aria-label="Current dose ${i}" ${current?'checked':''}></td>`;
 }
 function number(el) {
   if(!el.validity.valid) throw Error('Check '+(el.getAttribute('aria-label')||el.parentNode.textContent)+' and enter a value from '+el.min+' to '+(el.max||'a valid integer')+'.');
@@ -61,6 +172,7 @@ function read() {
   const mask=rows.map(r=>r[5].checked),c=rows.findIndex(r=>r[6].checked);
   const opts=Object.fromEntries(parameters.map(([id])=>[id,number($(id))]));
   Object.assign(opts,{borrowingMode:$('mode').value,safetyGuard:$('safety').checked,coherenceGuard:$('coherence').checked});
+  if(opts.phi<=0||opts.phi>=1) throw Error("Enter a target DLT rate strictly between 0 and 1.");
   const design=new E.ICFO(hx,hm,opts.phi,opts);
   const post=design.posterior(x,m);
   return {labels,hx,hm,x,m,mask,c,opts,design,post};
@@ -107,25 +219,103 @@ function curve(labels,series,rules,mask=[],mtd=-1) {
   if(mtd>=0) body+=`<text x="${X(mtd)}" y="${Y(series.at(-1)[0][mtd])+8}" text-anchor="middle" style="font-size:26px;fill:${gold};stroke:white;stroke-width:1">★</text>`;
   return svg('DLT probabilities by dose',w,h,body);
 }
-function render(s) {
+function review({design,x,m,mask,c}) {
+  const start=!m.some(Boolean)&&!mask[0];
+  const pending=!start&&!mask[0]&&(mask[c]||!m[c]);
+  const d=start||pending||mask[0]
+    ?{...design.weights(x,m),next_dose:start?0:-1,eliminated:mask}
+    :design.decision(c,x,m,mask);
+  return {start,pending,d};
+}
+// Exclusions always form a suffix. Its first index is enough to restore it.
+const cutoff=mask=>mask.indexOf(true)<0?mask.length:mask.indexOf(true);
+function setConduct(index,x,m,current,cut) {
+  Array.from($('counts').rows).forEach((row,i)=>{
+    const cells=row.cells;
+    if(i===index) {
+      cells[3].firstChild.value=x;
+      cells[4].firstChild.value=m;
+    }
+    cells[5].firstChild.checked=i>=cut;
+    cells[6].firstChild.checked=i===current;
+  });
+  refresh();
+}
+function syncEntry(s,{d}) {
+  const select=$('logDose');
+  select.replaceChildren(...s.labels.map((label,i)=>{
+    const opt=new Option(label,i);
+    opt.disabled=d.eliminated[i];
+    return opt;
+  }));
+  select.selectedIndex=d.next_dose;
+  $('recordCohort').disabled=d.eliminated[0];
+  $('history').hidden=!cohortLog.length;
+  $('entries').innerHTML=cohortLog.length?table(['Step','Dose','DLTs / N','Cumulative at dose'],
+    cohortLog.map(r=>[r.step,r.doseLabel,r.dlts+' / '+r.n,r.cumX+' / '+r.cumM])):'';
+  $('undoCohort').disabled=!canUndo(s);
+}
+function canUndo(s) {
+  const r=cohortLog.at(-1),i=s.c;
+  return !!r?.before&&r.doseLabel===s.labels[i]&&s.x[i]===r.cumX&&s.m[i]===r.cumM&&cutoff(s.mask)===r.before.afterCut;
+}
+$('recordCohort').onclick=()=>{
+  try {
+    const s=read(),{d}=review(s),i=$('logDose').selectedIndex;
+    const n=number($('logN')),dlts=number($('logDlt'));
+    if(!Number.isInteger(n)||n<1||n>20) throw Error('Enter a cohort size from 1 to 20.');
+    if(!Number.isInteger(dlts)||dlts<0||dlts>n) throw Error('DLTs observed must be a whole number and cannot exceed cohort N or be negative.');
+    if(i<0||d.eliminated[i]) throw Error('Select an eligible dose before recording.');
+    const cumX=s.x[i]+dlts,cumM=s.m[i]+n;
+    if(!Number.isSafeInteger(cumM)) throw Error('Check the cumulative sample size.');
+    const before={current:s.c,cut:cutoff(s.mask),afterCut:cutoff(d.eliminated)};
+    cohortLog.push({step:cohortLog.length+1,doseLabel:s.labels[i],dlts,n,cumX,cumM,before});
+    $('logDlt').value=0;
+    setConduct(i,cumX,cumM,i,before.afterCut);
+  } catch(e) {reportError(e);}
+};
+$('undoCohort').onclick=()=>{
+  const s=read();
+  if(!canUndo(s)) return;
+  const r=cohortLog.pop();
+  setConduct(s.c,r.cumX-r.dlts,r.cumM-r.n,r.before.current,r.before.cut);
+};
+$('clearLog').onclick=()=>{
+  if(!window.confirm('Clear cohort history and undo data? Counts and exclusions will stay unchanged.')) return;
+  cohortLog=[];
+  refresh();
+};
+function invalidateUndo() {
+  for(const r of cohortLog) delete r.before;
+}
+function render(s,decision=review(s)) {
   const {design,labels,hx,hm,x,m,c,mask,post,opts:o}=s;
   const {phi,tauElim}=o;
-  const pending=!mask[0] && (mask[c] || !m[c]);
-  const d=mask[0] || pending?{...design.weights(x,m),next_dose:-1,eliminated:mask}:design.decision(c,x,m,mask);
+  const {start,pending,d}=decision;
+  const total=m.reduce((a,b)=>a+b,0);
+  $('scenario').textContent=trialName()+' · N = '+total;
   const next=d.next_dose,out=d.eliminated,removed=out[c];
-  const action=pending?(mask[c]?'Select an eligible dose':'Awaiting current data'):next<0?'Stop trial':removed?'Eliminate & de-escalate':next<c?'De-escalate':next===c?'Stay':'Escalate';
+  const action=start?'Start at lowest dose':pending?(mask[c]?'Select an eligible dose':'Awaiting current data'):next<0?'Stop trial':removed?'Eliminate & de-escalate':next<c?'De-escalate':next===c?'Stay':'Escalate';
   const coherence=removed?'Safety override':!o.coherenceGuard?'Off':!m[c]?'Awaiting data':x[c]/m[c]===phi?'Stay only':x[c]/m[c]>phi?'No escalation':'No de-escalation';
   const baseline=new E.CFO(phi,{tauElim});
-  const ref=pending||mask[0]?null:baseline.decision(c,x,m,mask);
+  const ref=start||pending||mask[0]?null:baseline.decision(c,x,m,mask);
   const refMask=ref?ref.eliminated:mask;
   const dest=ref?.next_dose;
-  const reference=!ref?action:dest<0?'Stop trial':
+  const reference=start?'Start → '+labels[0]:!ref?action:dest<0?'Stop trial':
     (ref.eliminated[c]?'Eliminate':dest<c?'De-escalate':dest===c?'Stay':'Escalate')+' → '+labels[dest];
   const cards=[['iCFO action',action],['iCFO next dose',labels[next]??'None'],['CFO (no history)',reference],['Global concordance ω̃G',fmt(d.omega_g)],['Current weight ω̃C',fmt(d.omega[c])],['Clinical coherence',coherence]];
   const means=post.map(v=>v.mean),borrow=post.map(v=>v.borrowed);
   const head=['Dose','BF rₖ','Local ω̃L','Weight ω̃ₖ','Borrowed ESS','Mean DLT','Current tail','iCFO tail','Status'];
   const rows=labels.map((l,i)=>[l,...[d.bf[i],d.local[i],d.omega[i],borrow[i],means[i],post[i].current,post[i].tail].map(v=>fmt(v)),out[i]?'Eliminated':m[i]?'Treated':'Untreated']);
-  summary=['iCFO | Current dose '+labels[c]+' | Target '+phi+' | Cutoff '+tauElim,...cards.map(a=>a.join('  ')),head.join('\t'),...rows.map(r=>r.join('\t'))].join('\n');
+  const counts=labels.map((l,i)=>[l,hx[i]+' / '+hm[i],x[i]+' / '+m[i],mask[i]?'Yes':'No',i===c?'Yes':'']);
+  const countHead=['Dose','Historical DLTs / N','Current DLTs / N','Prior exclusion','Current'];
+  const designNote='Target '+phi+' · Cutoff '+tauElim+' · ESS cap '+o.mMax+
+    ' · Global prior '+design.piG+' · Local prior '+o.piL+' · Safety guard '+(o.safetyGuard?'on':'off')+
+    ' · Coherence guard '+(o.coherenceGuard?'on':'off');
+  $('memo').innerHTML='<p>'+esc(designNote)+'</p>'+table(countHead,counts);
+  summary=[$('scenario').textContent,'iCFO | Current dose '+labels[c],designNote,
+    countHead.join('\t'),...counts.map(r=>r.join('\t')),
+    ...cards.map(a=>a.join('  ')),head.join('\t'),...rows.map(r=>r.join('\t'))].join('\n');
   const cap=Math.max(1,...design.cap);
   $('diagnostics').innerHTML=`<div class="cards">${cards.map(([a,b],i)=>`<div class="kpi ${!i&&removed?'alert':''}"><small>${a}</small><b>${esc(b)}</b></div>`).join('')}</div>
     <div class="charts"><article><h2>Historical borrowing</h2>
@@ -134,9 +324,13 @@ function render(s) {
     <article><h2>Posterior toxicity</h2>
     ${legend([['Mean DLT',blue],['Pr(p > φ)',teal],['Target '+phi,gold],['Cutoff '+tauElim,red]])}
     ${curve(labels,[[means,blue],[post.map(v=>v.tail),teal]],[[phi,gold],[tauElim,red]])}</article></div>
-    <article><div class="row"><h2>DSMB diagnostics</h2><button id="copy">Copy DSMB summary</button></div>${table(head,rows)}
-    <small>Both tails measure Pr(p > φ). CFO uses current counts and prior exclusions without borrowing or a coherence guard. Record new exclusions before the next review.</small></article>`;
+    <article><div class="row"><h2>DSMB diagnostics</h2><div><button id="copy">Copy DSMB summary</button> <button id="printDsmb">Print / Save PDF</button></div></div>${table(head,rows)}
+    <small>${start?'Before enrollment, weights equal the global prior times the dose-specific local prior. Doses without capped history receive zero weight. ':''}Both tails measure Pr(p > φ). CFO uses current counts and prior exclusions without borrowing or a coherence guard. Recording a cohort carries forward new iCFO exclusions.</small></article>`;
+  $('printDsmb').onclick=()=>window.print();
   $('copy').onclick=()=>copy(summary,$('copy'));
+  if(!total) {
+    $('selection').innerHTML='<div class="banner">No treated doses yet</div>';
+  } else {
   const fit=design.selection(x,m,out);
   const obs=x.map((y,i)=>m[i]?y/m[i]:null);
   $('selection').innerHTML=`<div class="banner row"><span>iCFO Recommended MTD · ${esc(labels[fit.mtd]??'No dose selected')}</span>
@@ -146,7 +340,8 @@ function render(s) {
     <article><h2>Weighted isotonic regression</h2>
     <p>${fit.fallback?'No treated level borrows. The CFO fallback uses adjusted rates and inverse variance weights.':'The fit weights each posterior mean by current N plus borrowed ESS.'} Only treated, eligible doses enter the fit. Exclusions include the current safety decision.</p>
     ${table(['Dose','DLTs / N','Observed','iCFO mean','Borrowed ESS','Fit input','Weight','PAVA','Status'],labels.map((l,i)=>[l,x[i]+' / '+m[i],fmt(obs[i]),fmt(means[i]),fmt(borrow[i]),fmt(fit.means[i]),fmt(fit.weights[i]),fmt(fit.fitted[i]),out[i]?'Eliminated':i===fit.mtd?'MTD':m[i]?'Eligible':'Untreated']))}</article>`;
-  protocol=`The trial will use the informative calibration-free odds design (iCFO) with a target dose-limiting toxicity (DLT) probability of ${phi}. The ordered doses are ${labels.join(', ')}. Historical DLT counts and sample sizes in the same order are ${hx.map((v,i)=>v+'/'+hm[i]).join(', ')}. A denominator of zero indicates no historical data.
+  }
+  protocol=trialName()+'\n\n'+(o.mMax===0&&!o.coherenceGuard?'The historical cap is zero and the coherence guard is off. Decisions follow standard CFO.\n\n':'')+`The trial will use the informative calibration-free odds design (iCFO) with a target dose-limiting toxicity (DLT) probability of ${phi}. The ordered doses are ${labels.join(', ')}. Historical DLT counts and sample sizes in the same order are ${hx.map((v,i)=>v+'/'+hm[i]).join(', ')}. A denominator of zero indicates no historical data.
 
 At each dose, the reference prior is Beta(${phi}, ${Number((1-phi).toPrecision(12))}). The historical component adds the historical DLT and non-DLT counts in proportion to their frequencies, with a maximum contribution of ${o.mMax} patients per dose. ${o.borrowingMode==='local_only'?'Local-only borrowing fixes the global probability at 1 and ignores the configured global prior of '+o.piG+'.':'The prior probability of global concordance is '+o.piG+'.'} Conditional on global concordance, the prior probability of local concordance is ${o.piL} at each historically studied dose. Cumulative data update the mixture weights through beta-binomial marginal likelihoods.
 
@@ -272,33 +467,39 @@ function refresh() {
   resetRun();
   $('piG').disabled=$('mode').value==='local_only';
   $('error').textContent='';
-  $('remove').disabled=$('counts').rows.length<=1;
+  $('remove').disabled=$('counts').rows.length<=2;
+  $('add').disabled=$('counts').rows.length>=12;
   try {
     const s=read();
     syncColumns(s.labels);
-    render(s);
+    const decision=review(s);
+    syncEntry(s,decision);
+    render(s,decision);
     updateScenarios();
   } catch(e) {
     $('error').textContent=e.message;
-    for(const id of ['diagnostics','selection','protocol','workflow','boundaries','safetyNote','trajectory']) $(id).replaceChildren();
+    $('recordCohort').disabled=$('undoCohort').disabled=true;
+    for(const id of ['scenario','memo','diagnostics','selection','protocol','workflow','boundaries','safetyNote','trajectory']) $(id).replaceChildren();
   }
   for(const id of ['copyProtocol','copySafety','download','run','trace','addScenario']) {
     $(id).disabled=!!$('error').textContent||(id==='addScenario'&&$('truth').rows.length>=8);
   }
 }
 function change() {
-  $('scenario').textContent='Custom trial';
+  invalidateUndo();
   refresh();
 }
 $('load').onclick=load;
 $('compute').onclick=()=>{refresh();if(!$('error').textContent) $('diagnostics').scrollIntoView({block:'nearest'});};
 $('add').onclick=()=>{
   const rows=$('counts').rows,i=rows.length;
-  append('d'+(i+1),0,0,0,0,false);
+  if(i>=12) return;
+  append('Dose '+(i+1),0,0,0,0,false);
   rows[i].cells[5].firstChild.checked=rows[i-1].cells[5].firstChild.checked;
   change();
 };
 $('remove').onclick=()=>{
+  if($('counts').rows.length<=2) return;
   $('counts').deleteRow(-1);
   if(!document.querySelector('input[name=current]:checked')) $('counts').lastElementChild.cells[6].firstChild.checked=true;
   change();
@@ -312,7 +513,7 @@ $('counts').oninput=e=>{
   }
   change();
 };
-document.querySelector('aside').oninput=e=>{if(e.target.id!=='preset') refresh();};
+document.querySelector('aside').oninput=e=>{if(!['preset','trialFile'].includes(e.target.id)) refresh();};
 $('simulation').oninput=e=>{
   resetRun();
   if(['size','cohorts'].includes(e.target.id)) trace();
@@ -419,8 +620,8 @@ function results(rows,config) {
     const str=String(v??'');
     return '"'+(/^\s*[=+@-]/.test(str)?"'":'')+str.replaceAll('"','""')+'"';
   };
-  $('csv').onclick=()=>download('icfo-oc.csv','\ufeff'+[headers,...rows].map(r=>r.map(csvField).join(',')).join('\r\n'),'text/csv');
-  $('json').onclick=()=>download('icfo-oc.json',JSON.stringify({config,headers,rows},null,2),'application/json');
+  $('csv').onclick=()=>download('icfo-oc-'+slug()+'.csv','\ufeff'+[headers,...rows].map(r=>r.map(csvField).join(',')).join('\r\n'),'text/csv');
+  $('json').onclick=()=>download('icfo-oc-'+slug()+'.json',JSON.stringify({config,headers,rows},null,2),'application/json');
 }
 async function run() {
   resetRun();
@@ -460,7 +661,7 @@ async function run() {
       sums.forEach((r,i)=>rows.push([name,labels[target]??'No MTD',names[i],...r.map((v,j)=>counts[i][j]?v/counts[i][j]:null)]));
     }
     $('status').textContent=done+' matched trials';
-    results(rows,{labels,hx,hm,scenarios,names,opts,...dims,seed,reps,indexing:'zero-based, -1 for no MTD'});
+    results(rows,{trialName:trialName(),labels,hx,hm,scenarios,names,opts,...dims,seed,reps,indexing:'zero-based, -1 for no MTD'});
   } catch(e) { $('status').textContent=e.message; }
   finally {if(id===version) $('run').disabled=false;}
 }

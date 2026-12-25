@@ -64,6 +64,9 @@ def test_web_files():
     parser.feed(html)
     parser.close()
     assert not parser.stack
+    assert {"trialName", "saveTrial", "loadTrial", "trialFile", "logDose", "logN",
+            "logDlt", "recordCohort", "undoCohort", "clearLog"} <= parser.ids
+    assert html.split('id="preset"', 1)[1].split("</select>", 1)[0].count("<option>") == 5
     assert html.count("<section") == html.count("</section>") == 4
     assert all(name in html for name in ["styles.css", "icfo_engine.js", "app.js"])
     css = (web / "styles.css").read_text(encoding="utf8")
@@ -75,6 +78,8 @@ def test_web_files():
         elif char in pairs.values():
             stack.append(char)
     assert not stack and ":root{" in css
+    assert "@media print" in css and "print-color-adjust:exact" in css
+    assert "section[hidden]" in css and "margin-left:0" in css
     for block in css.split("}"):
         for declaration in block.split("{")[-1].split(";"):
             if declaration.strip():
@@ -90,6 +95,223 @@ def test_web_files():
     config = yaml.load(workflow, Loader=yaml.BaseLoader)
     assert config["on"]["push"]["branches"] == ["main"]
     assert config["jobs"]["deploy"]["steps"][2]["with"]["path"] == "web"
+
+
+
+# A small DOM for the controls used by app.js. Run the actual load, read, render,
+# trace, simulation and button handlers without a browser or npm dependencies.
+DASHBOARD = r"""
+const assert=require('node:assert/strict');
+const E=require('./web/icfo_engine.js');
+const elements={};
+class Control {
+    constructor(value='') {
+        this.value=value;
+        this.rows=[];
+        this.checked=false;
+        this.selectedIndex=0;
+        this.dataset={};
+        this.textContent='';
+    }
+    get validity(){return {valid:true};}
+    get valueAsNumber(){return Number(this.value);}
+    setAttribute(){}
+    scrollIntoView(){}
+    replaceChildren(...children){this.rows=children;this.selectedIndex=children.length?0:-1;}
+    querySelectorAll(){return [];}
+    insertRow(){
+        const row={
+            dataset:{},sectionRowIndex:this.rows.length,
+            set innerHTML(html){
+                this.cells=Array.from(html.matchAll(/<td><(\w+)([^>]*)>/g),([,tag,attrs])=>{
+                    const c=new Control(attrs.match(/value="([^"]*)"/)?.[1]??'');
+                    c.checked=attrs.includes('checked');
+                    c.tag=tag;
+                    return {firstChild:c};
+                });
+            },
+            insertCell(i){
+                const cell={firstChild:new Control()};
+                this.cells.splice(i,0,cell);
+                return cell;
+            },
+            deleteCell(i){this.cells.splice(i,1);},
+            querySelector(tag){return this.cells.find(c=>c.firstChild.tag===tag).firstChild;},
+            querySelectorAll(sel){
+                return (sel==='input'?this.cells:this.cells.slice(1,-2)).map(c=>c.firstChild);
+            }
+        };
+        this.rows.push(row);
+        return row;
+    }
+    deleteRow(i){this.rows.splice(i,1);}
+}
+const el=id=>elements[id]??=new Control();
+const document={getElementById:el,querySelector:el,querySelectorAll:()=>[]};
+var window={ICFOEngine:E,confirm:()=>true};
+const ctx={window,document,Option:class {constructor(text,value){Object.assign(this,{text,value});}},
+    setTimeout,performance};
+require('vm').runInNewContext(require('fs').readFileSync('web/app.js','utf8'),ctx);
+const {serializeTrial:save,deserializeTrial:restore}=window.ICFODashboard;
+const state=()=>JSON.parse(save());
+function preset(i){el('preset').selectedIndex=i;el('load').onclick();}
+function record(dlts,n=3){
+    el('logN').value=n;
+    el('logDlt').value=dlts;
+    el('recordCohort').onclick();
+}
+function clean(){
+    assert.equal(el('error').textContent,'');
+    for(const id of ['diagnostics','selection','trajectory','workflow','boundaries','protocol']){
+        const html=el(id).innerHTML||el(id).textContent;
+        assert.ok(html,id);
+        assert.doesNotMatch(html,/NaN|undefined|Infinity/);
+    }
+    assert.match(el('trajectory').innerHTML,/Cohort-by-cohort/);
+}
+"""
+
+
+def dashboard(script):
+    subprocess.run([NODE, "-"], cwd=ROOT, check=True, timeout=90,
+                   input=DASHBOARD + "\n(async()=>{\n" + script +
+                   "\n})().catch(e=>{console.error(e);process.exitCode=1;});", encoding="utf8")
+
+
+@needs_node
+def test_dashboard_presets():
+    dashboard(r"""
+    for(let i=0;i<5;i++){
+        preset(i);
+        clean();
+        const snapshot=save(),s=state();
+        assert.equal(s.schema,'icfo-trial-v1');
+        assert.equal(s.simulation.scenarios.length,4);
+        assert.match(el('scenario').textContent,/N = \d+/);
+        assert.ok(el('protocol').textContent.includes(s.trialName));
+        if(i<3){
+            assert.ok(s.trialName.startsWith(['Eribulin','Edotecarin','S1'][i]));
+            assert.match(el('selection').innerHTML,/Recommended MTD/);
+        }else{
+            assert.equal(s.doses.length,5);
+            assert.equal(s.simulation.ncohort,8);
+            assert.equal(s.params.mMax,i===4?0:6);
+            assert.equal(s.params.coherenceGuard,i!==4);
+            s.doses.forEach((d,j)=>assert.deepEqual(d,{
+                label:'Dose '+(j+1),hx:0,hm:0,x:0,m:0,current:j===0,eliminated:false}));
+            assert.match(el('diagnostics').innerHTML,/Start at lowest dose/);
+            assert.match(el('diagnostics').innerHTML,/Start → Dose 1/);
+            assert.match(el('selection').innerHTML,/No treated doses yet/);
+            assert.equal(el('logDose').selectedIndex,0);
+        }
+        preset((i+1)%5);
+        restore(snapshot);
+        assert.equal(save(),snapshot);
+        el('reps').value=200;
+        await ctx.run();
+        assert.equal(el('status').textContent,'800 matched trials');
+        assert.match(el('results').innerHTML,/Scenario results/);
+        assert.doesNotMatch(el('results').innerHTML,/NaN|undefined|Infinity/);
+    }
+    """)
+
+
+@needs_node
+def test_dashboard_cohort_resume_and_undo():
+    dashboard(r"""
+    preset(4);
+    el('trialName').value='Protocol ABC-101';
+    el('trialScenario').selectedIndex=2;
+    el('trialSeed').value=17;
+    el('local').checked=true;
+    ctx.refresh();
+    const blank=save();
+    for(const [dlts,n] of [[-1,3],[0,0],[0,21],[1.5,3]]){
+        record(dlts,n);
+        assert.ok(el('error').textContent);
+        assert.equal(save(),blank);
+    }
+    record(4);
+    assert.match(el('error').textContent,/exceed/);
+    assert.equal(save(),blank);
+    record(0);
+    const first=save();
+    assert.equal(el('logDose').selectedIndex,1);
+    record(3);
+    const second=save();
+    assert.equal(el('logDose').selectedIndex,0);
+    assert.equal(state().doses[1].eliminated,false);
+    el('logDose').selectedIndex=1;
+    record(0);
+    assert.equal(save(),second);
+    el('logDose').selectedIndex=0;
+    record(1,2);
+    clean();
+    const third=save();
+    let copied,printed=false,download;
+    ctx.copy=value=>{copied=value;};
+    ctx.download=(name,data)=>{download={name,data};};
+    window.print=()=>{printed=true;};
+    el('copy').onclick();
+    el('printDsmb').onclick();
+    el('saveTrial').onclick();
+    assert.equal(printed,true);
+    assert.match(copied,/Protocol ABC-101 · N = 8/);
+    assert.match(el('memo').innerHTML,/1 \/ 5/);
+    assert.deepEqual(download,{name:'icfo-trial-protocol-abc-101.json',data:third});
+    assert.equal(state().cohortLog[2].cumM,5);
+    assert.equal(state().cohortLog[2].cumX,1);
+    assert.ok(state().doses.slice(1).every(d=>d.eliminated));
+    assert.equal(el('scenario').textContent,'Protocol ABC-101 · N = 8');
+    preset(0);
+    await el('trialFile').onchange({target:{files:[{text:async()=>third}]}});
+    assert.equal(save(),third);
+    for(const expected of [second,first,blank]){
+        assert.equal(el('undoCohort').disabled,false);
+        el('undoCohort').onclick();
+        assert.equal(save(),expected);
+    }
+    record(3);
+    assert.equal(el('recordCohort').disabled,true);
+    el('clearLog').onclick();
+    assert.equal(state().cohortLog.length,0);
+    assert.equal(state().doses[0].m,3);
+    """)
+
+
+@needs_node
+def test_dashboard_import_validation_and_custom_design():
+    dashboard(r"""
+    preset(3);
+    for(let i=0;i<3;i++) el('remove').onclick();
+    assert.equal(el('remove').disabled,true);
+    assert.equal(state().doses.length,2);
+    for(let i=0;i<10;i++) el('add').onclick();
+    assert.equal(el('add').disabled,true);
+    const custom=state();
+    custom.params.phi=.23;
+    custom.params.piL=.6;
+    custom.doses[0].hm=8;
+    custom.doses[0].label='1.25 mg';
+    custom.simulation.scenarios[0].target=11;
+    restore(JSON.stringify(custom));
+    clean();
+    assert.deepEqual(state(),custom);
+    assert.match(el('diagnostics').innerHTML,/0\.300/);
+    const saved=save();
+    for(const change of [s=>s.schema='bad',s=>s.params.phi=1,s=>s.doses[1].x=1,
+        s=>s.doses[0].hx=9,s=>s.doses[1].current=true,s=>s.doses[2].eliminated=true,
+        s=>s.doses[0].label='Dose 2',s=>s.simulation.scenarios[0].p.pop(),
+        s=>s.simulation.scenarios[0].target=12,s=>s.cohortLog.push({}),s=>s.params.safetyGuard=1]){
+        const bad=state();
+        change(bad);
+        assert.throws(()=>restore(JSON.stringify(bad)));
+        assert.equal(save(),saved);
+    }
+    await el('trialFile').onchange({target:{files:[{text:async()=>'{'}]}});
+    assert.match(el('error').textContent,/Invalid JSON/);
+    assert.equal(save(),saved);
+    """)
 
 
 @needs_node

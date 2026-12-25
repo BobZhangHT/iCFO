@@ -14,11 +14,21 @@
 <div class="settings">
 <h3>Trial preset</h3>
 <select id="preset" aria-label="Trial preset">
-<option>Eribulin Bridging (Discordant + Partial Overlap)</option>
-<option>Edotecarin Bridging (Concordant)</option>
+<option>Eribulin Bridging (Paper Example – Upward Shift)</option>
+<option>Edotecarin Bridging (Paper Example – Concordant)</option>
 <option>5-Dose Bridging Example (S1 Concordant)</option>
+<option>New Real Bridging Trial (Blank Template)</option>
+<option>New First-in-Human Trial (Standard CFO, No History)</option>
 </select>
 <button id="load">Load preset</button>
+<label class="name">Trial / protocol name<input id="trialName" type="text" maxlength="80" required></label>
+<h3>Trial state</h3>
+<div class="state">
+<button id="saveTrial">Save trial (.json)</button>
+<button id="loadTrial">Load trial (.json)</button>
+<input type="file" id="trialFile" accept=".json,application/json" hidden>
+<small>Save before leaving or replacing a trial. Keep files in approved storage.</small>
+</div>
 <h3>Design parameters</h3>
 <div id="parameters"></div>
 <label>Borrowing mode<select id="mode"><option value="global_local">Global-Local</option><option value="local_only">Local-Only</option></select></label>
@@ -37,7 +47,22 @@
 <section>
 <article>
 <div class="row"><h2>Dose-level data</h2><div><button id="remove">− Remove dose</button> <button id="add">＋ Add dose</button></div></div>
-<div class="scroll"><table><thead><tr><th>Dose label</th><th>Hist. DLTs x₀</th><th>Hist. N m₀</th><th>DLTs x</th><th>Current N m</th><th>Eliminated</th><th>Current</th></tr></thead><tbody id="counts"></tbody></table></div>
+<div class="scroll editable"><table><thead><tr><th>Dose label</th><th>Hist. DLTs x₀</th><th>Hist. N m₀</th><th>DLTs x</th><th>Current N m</th><th>Eliminated</th><th>Current</th></tr></thead><tbody id="counts"></tbody></table></div>
+<div id="memo"></div>
+<div class="entry">
+<h2>Record completed cohort</h2>
+<div class="fields">
+<label>Dose<select id="logDose"></select></label>
+<label>Cohort N<input type="number" id="logN" required min="1" max="20" value="3"></label>
+<label>DLTs observed<input type="number" id="logDlt" required min="0" max="20" value="0"></label>
+<button id="recordCohort" class="primary">+ Record cohort</button>
+</div>
+<small>Confirm the dose given. Record each cohort once. Its counts will be added to the table above.</small>
+</div>
+<div id="history" hidden>
+<div class="row"><h2>Recorded cohort history</h2><div><button id="undoCohort">Undo last</button> <button id="clearLog">Clear log</button></div></div>
+<div id="entries"></div>
+</div>
 <div class="row"><small>Order doses from low to high. Enter m₀ = 0 for unstudied levels.</small><button class="primary" id="compute">Compute next-cohort decision</button></div>
 </article>
 <div id="diagnostics" aria-live="polite"></div>
@@ -60,7 +85,7 @@
 <section hidden>
 <article><h2>Using the dashboard</h2>
 <ol><li>Confirm dose order, historical counts and design parameters. Simulate plausible toxicity curves before fixing the protocol.</li>
-<li>At each review, update cumulative evaluable counts, mark prior exclusions and select the current dose. Check both overdose probabilities and record new exclusions before the next review.</li>
+<li>At each review, verify the actual dose and evaluable outcomes. Record the completed cohort or edit cumulative counts directly. Recording carries forward the previous decision’s exclusions. Manual edits require an independent check of exclusions and may disable undo. Save the trial JSON after each review.</li>
 <li>At trial close, verify the final mask and fitted estimates with the study statistician. A stopping decision leaves no selected dose.</li></ol></article>
 <article><h2>iCFO decision workflow</h2>
 <div class="scroll"><svg id="workflow" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 155" role="img" aria-label="iCFO decision workflow"></svg></div></article>

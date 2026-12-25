@@ -103,3 +103,33 @@ li{margin:8px 0}
 h4{margin:8px 0;color:var(--navy)}
 .legend span{overflow-wrap:anywhere}
 @media(max-width:480px){.cards{grid-template-columns:1fr}}
+.settings label.name{display:block}
+#trialName{width:100%;margin-top:5px}
+.state{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;grid-column:1/-1}
+.state button{font-size:12px;padding:8px 2px}
+.state small{grid-column:1/-1}
+#scenario{overflow-wrap:anywhere}
+.entry{background:#f1f8fa;border-left:3px solid var(--teal);border-radius:6px;padding:12px 15px;margin:14px 0}
+.entry .fields{margin:6px 0}
+.entry label:first-child{flex:2;min-width:144px}
+#entries{max-height:210px;overflow:auto;margin-bottom:12px}
+#memo{display:none}
+@media print{
+  *{print-color-adjust:exact;-webkit-print-color-adjust:exact}
+  :root{background:white}
+  aside,nav,button,section[hidden],.entry,.editable,.editable~.row,#history{display:none!important}
+  main{margin-left:0;width:100%}
+  .workspace{padding:0;max-width:none}
+  #memo{display:block}
+  .scroll{overflow:visible;margin:4px 0}
+  article,.kpi{padding:7px;margin-top:8px;box-shadow:none}
+  .cards,.charts{gap:6px;break-inside:avoid}
+  .cards{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .charts{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .scroll svg{min-width:0}
+  .kpi b,.kpi:first-child b,.kpi:last-child b,.kpi:nth-child(3) b,h2{font-size:10pt}
+  h1{font-size:14pt}
+  td,th,small,.legend,td:first-child,th:first-child{font-size:8pt;padding:3px;white-space:normal;overflow-wrap:anywhere}
+  tr{break-inside:avoid}
+  h2,.row{break-after:avoid}
+}
