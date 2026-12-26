@@ -66,12 +66,6 @@ def panel(fig, x, y, w, h, title, ylabel=""):
     return ax
 
 
-def note(fig, x, y, s, **kw):
-    fig.text(
-        x / 518.4, y / (72 * fig.get_figheight()), s, ha="center", va="center", **kw
-    )
-
-
 def fill(style):
     return {
         "facecolor": style.color,
@@ -108,7 +102,7 @@ def legend(fig):
     fig.legend(
         handles=[method_handle(s) for s in METHODS.values()],
         loc="lower center",
-        bbox_to_anchor=(0.5, 3 / (fig.get_figheight() * 72)),
+        bbox_to_anchor=(0.5, 4 / (fig.get_figheight() * 72)),
         frameon=False,
         ncols=5,
         columnspacing=1.35,
@@ -244,21 +238,20 @@ def fixed(f):
         curves.append(weights(ax, x, values, flag, label))
     ax.set(xlim=(-0.5, 11.5), ylim=(0, 1.08), yticks=np.arange(0, 0.9, 0.2))
     ax.set_xticks(x, [f"S{i+1}" for i in x], rotation=90)
-    note(fig, 140, 30, "A–B   Whiskers show ±1.96 MCSE.")
-    fig.legend(handles=curves, loc="center", bbox_to_anchor=(0.75, 30 / (72*5.6)),
+    fig.legend(handles=curves, loc="center", bbox_to_anchor=(402.5 / 518.4, 32 / (72*5.6)),
                ncols=2, frameon=False, borderpad=0, handlelength=2, columnspacing=1.4)
     legend(fig)
     return fig
 
 
 def random_curves(f):
-    fig = page(3.2)
+    fig = page(3.05)
     rows = [f["random"][k] for k in ("concordant", "upward_shift", "downward_shift")]
     for x, q, title, limits, ticks in [
         (38, PCS, "A  Random-curve PCS (%) ↑", (18, 69), range(20, 61, 10)),
         (210, OVER, "B  Overdose allocation (%) ↓", (0, 34), range(0, 31, 5)),
     ]:
-        ax = panel(fig, x, 74, 128, 129, title)
+        ax = panel(fig, x, 52, 128, 141, title)
         ax.set(xlim=(-0.48, 2.48), ylim=limits, yticks=ticks)
         ax.set_xticks(range(3), ["Concord.", "Up\nshift", "Down\nshift"])
         ax.grid(False, axis="x")
@@ -272,7 +265,7 @@ def random_curves(f):
                             fmt=s.marker, color=s.color, mec=INK, mew=0.6,
                             ms=6.8 if m == I else 5, ecolor=s.color, elinewidth=1.1,
                             capsize=1.8, capthick=0.9, barsabove=True, zorder=s.zorder)
-    ax = panel(fig, 381, 74, 130, 129, "C   Efficiency vs. safety", "Concordant PCS (%) ↑")
+    ax = panel(fig, 381, 52, 130, 141, "C   Efficiency vs. safety", "Concordant PCS (%) ↑")
     ax.set(
         xlim=(17.8, 33.5),
         ylim=(50, 63),
@@ -304,20 +297,13 @@ def random_curves(f):
         )
         mark(ax, x, y, s.label, *offsets[m], weight="bold" if m == I else "normal",
              color=NAVY if m == I else INK)
-    cfg = f["settings"]
-    note(
-        fig,
-        259,
-        34,
-        f"{cfg['random_curves']:,} curves × {cfg['random_trials_per_curve']} trials per regime     A–C   ±1.96 cluster MCSE     C   Concordant PCS vs. upward-shift overdosing",
-    )
     legend(fig)
     return fig
 
 
 def mechanism(f):
-    fig = page(5.85)
-    ax = panel(fig, 82, 250, 216, 142, "A  Component ablations (Δ vs. Full iCFO)")
+    fig = page(5.8)
+    ax = panel(fig, 82, 251, 194, 141, "A  Component ablations (Δ vs. Full iCFO)")
     variants = [
         ("iCFO-Local", "No global layer"),
         ("iCFO-Global", "No local layer"),
@@ -351,9 +337,9 @@ def mechanism(f):
             y = row + dy
             ax.plot([0, delta], [y, y], lw=1.35, color=color, alpha=0.85, zorder=4)
             ax.plot(delta, y, zorder=8, **style)
-    fig.legend(handles=handles, loc="center", bbox_to_anchor=(0.365, 196/(72*5.85)),
+    fig.legend(handles=handles, loc="center", bbox_to_anchor=(0.345, 199/(72*5.8)),
                ncols=2, frameon=False, handlelength=1.5, columnspacing=1.2)
-    ax = panel(fig, 364, 250, 142, 142, "B   Sensitivity")
+    ax = panel(fig, 344, 251, 165, 141, "B  Hyperparameter sensitivity")
     d = f["sensitivity_regimes"]
     keys = [I, "M_max=3", "M_max=9", "pi_g=0.3", "pi_g=0.7", "pi_l=0.5"]
     markers = []
@@ -386,22 +372,45 @@ def mechanism(f):
         ],
     )
     fig.legend(markers, ["Overall PCS ↑", "Upward risk ↓"], frameon=False,
-               loc="center", bbox_to_anchor=(0.84, 206/(72*5.85)), handlelength=1)
-    note(fig, 435, 182, "Default (6, 0.5, 0.8)")
-    ax = panel(fig, 112, 62, 230, 94, "C   Time per decision ↓")
+               loc="center", bbox_to_anchor=(0.823, 199/(72*5.8)), handlelength=1)
+
+    ax = panel(fig, 39, 57, 218, 105, "C  Sample size & target φ = 0.20", "Mean PCS (%) ↑")
+    ax.set(xlim=(-0.48, 3.48), ylim=(46, 65), yticks=[50, 55, 60, 65])
+    ax.grid(False, axis="x")
+    ax.axvline(2.5, color="#bbbbbb", ls="--", lw=0.75)
+    groups = {
+        f"N={n}": [f["sample_size"][f"{k} N={n}"] for k in ("S1", "S5", "S6", "S9")]
+        for n in (18, 24, 30)
+    }
+    groups["φ=0.20"] = [f["target_rate"][k] for k in ("P1", "P2", "P3", "P4")]
+    ax.set_xticks(range(len(groups)), list(groups))
+    for col, group in enumerate(groups.values()):
+        for j, (m, s) in enumerate(METHODS.items()):
+            values = [row["methods"][m][PCS] for row in group]
+            mean = np.mean([v["mean"] for v in values])
+            mcse = np.sqrt(sum(v["mcse"] ** 2 for v in values)) / len(values)
+            if m == I:
+                ax.hlines(mean, col - 0.34, col + 0.34, color=s.color,
+                          ls="--", lw=0.85, alpha=0.55, zorder=2)
+            ax.errorbar(col + (j - 2) * 0.135, mean, yerr=1.96 * mcse,
+                        fmt=s.marker, color=s.color, mec=INK, mew=0.6,
+                        ms=6.5 if m == I else 4.8, ecolor=s.color, elinewidth=1.1,
+                        capsize=1.8, capthick=0.9, barsabove=True, zorder=s.zorder)
+
+    ax = panel(fig, 344, 57, 165, 105, "D  Time per decision ↓")
     quad, mcmc = "rMAP-BLRM (2D quad)", "rMAP-BLRM (MCMC)"
     rows = [
         (B, B, B, 3),
         (C, C, C, 3),
         (I, "iCFO warm", "iCFO", 3),
-        (R, quad, quad, 3),
-        (R, mcmc, mcmc, 2),
+        (R, quad, "rMAP (2D quad)", 3),
+        (R, mcmc, "rMAP (MCMC)", 2),
     ]
     timing = f["timing"]
     means = {key: timing[key]["c"]["mean_ms"] for _, key, _, _ in rows}
     ax.set_xscale("log")
     ax.set(
-        xlim=(0.01, 30),
+        xlim=(0.01, 35),
         ylim=(len(rows) - 0.5, -0.5),
         xlabel="Milliseconds (log scale) ↓",
     )
@@ -419,28 +428,12 @@ def mechanism(f):
             textcoords="offset points",
             va="center",
         )
-    cached = means["iCFO warm"]
-    batch = f["batch_timing"]
-    note(
-        fig, 430, 127,
-        f"Steady-state iCFO (C)\n{means[quad] / cached:.1f}× faster than 2D quad\n"
-        f"{means[mcmc] / cached:.0f}× faster than MCMC",
-    )
-    note(fig, 430, 86, f"{batch[I]['trials']:,} S1 trials (C)\n"
-         f"{batch[I]['c_ms']:.0f} ms (iCFO) vs. {batch[R]['c_ms']:.0f} ms (2D quad)")
-    note(
-        fig,
-        259,
-        15,
-        "A   Change when module removed (< 0 = worse, R = 2,000)     B   ±1.96 MCSE     C   Compiled C steady-state mean (ms)\n"
-        f"One-time universal CFO cutoff-table init: {timing['iCFO cold']['c']['mean_ms']:.1f} ms "
-        "(shared by CFO and iCFO, once per φ)",
-    )
+    legend(fig)
     return fig
 
 
 def real(r):
-    fig = page(5.6)
+    fig = page(5.35)
     trajectories = {}
     for j, key in enumerate(["eribulin", "edotecarin"]):
         trial = r["trials"][key]
@@ -449,7 +442,7 @@ def real(r):
         ax = panel(
             fig,
             44 + 257 * j,
-            263,
+            245,
             177,
             112,
             ["A   Eribulin trajectory (partial overlap)", "B   Edotecarin trajectory (concordant)"][j],
@@ -518,7 +511,7 @@ def real(r):
                         arrowprops=dict(arrowstyle="->", color="#923f00",
                                         lw=1, connectionstyle="arc3,rad=0.2"))
         n = 3 * trial["scenario"]["ncohort"]
-        ax = panel(fig, 88 + 224 * j, 82, 182, 116,
+        ax = panel(fig, 88 + 224 * j, 64, 182, 116,
                    f"{'CD'[j]}  {key.title()} redesign (N = {n}): PCS (%) ↑")
         ax.title.set(fontsize=9, x=0.48 if j else 0.41)
         ax.set(xlim=(57, 76.5) if j else (66.5, 83), ylim=(4.6, -0.6),
@@ -535,11 +528,6 @@ def real(r):
                         ecolor=s.color, elinewidth=1.2, capsize=2.2,
                         barsabove=True, zorder=s.zorder)
             pcs_label(ax, mean + err, row, mean, 4, m)
-    note(
-        fig, 259, 46,
-        f"A–B   * Extension cohort (replicated rate)     C–D   {r['reps']:,} trials per design, "
-        "±1.96 MCSE (dashed line = iCFO)",
-    )
     symbols = [trajectories[m] if m in trajectories else method_handle(s)
                for m, s in METHODS.items()]
     fig.legend(
