@@ -389,8 +389,8 @@ async function copy(value,button) {
 let guide='';
 function renderGuide({phi,tauElim,safetyGuard,coherenceGuard}) {
   const stages=[
-    ['1. Screen all m_k ≥ 3',safetyGuard?'Either tail ≥ τ_elim':'iCFO tail ≥ τ_elim','Exclude the lowest unsafe','dose and all higher doses'],
-    ['2. Two-level borrowing','Bayes factors r_k',$('mode').value==='local_only'?'Local only · ω̃_G = 1':'Global concordance ω̃_G','ω̃_k = ω̃_G × ω̃_{L,k}'],
+    ['1. Two-level borrowing','Bayes factors r_k',$('mode').value==='local_only'?'Local only · ω̃_G = 1':'Global concordance ω̃_G','ω̃_k = ω̃_G × ω̃_{L,k}'],
+    ['2. Screen all m_k ≥ 3',safetyGuard?'Either tail ≥ τ_elim':'iCFO tail ≥ τ_elim','Exclude the lowest unsafe','dose and all higher doses'],
     ['3. Odds voting + coherence','O_L vs γ_L and O_R vs γ_R',coherenceGuard?'Apply observed-rate guard':'Observed-rate guard off','Move one dose or stay'],
     ['4. Final MTD (PAVA)','Weighted isotonic fit','w_k = 1 / Var_{*}(p_k)','Select closest to φ']
   ];

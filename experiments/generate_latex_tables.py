@@ -258,7 +258,7 @@ def sensitivity_timing(d):
     emit("S3_sens_timing", "Sensitivity to enrollment limits and target toxicity, and computational benchmarks",
          "lrrrrr", body,
          r"Panel A uses $\phi=0.30$ for S scenarios and $\phi=0.20$ for P scenarios. P3 follows the S8 convention in Table~\ref{tab:S2}. "
-         r"Panel B reports compiled C timings. The rMAP-BLRM batch uses quadrature.",
+         r"Panel B reports compiled C timings. Single-decision timings measure Python-to-C API calls; 1,000-trial batches execute inside a compiled C loop. The rMAP-BLRM batch uses quadrature.",
          "sample_size, target_rate, timing and batch_timing")
 
 
@@ -307,11 +307,11 @@ def ablations_extra(d, real):
     next_panel(r"C. Edotecarin redesign with primary evaluable DLTs "
                rf"($N=24$, $R={count_tex(real['reps'])}$)", [row("Design", *HEAD[:5])])
     for key in ("CFO", "BOIN", "iBOIN(PESS=3)", "iBOIN(PESS=6)", "rMAP-BLRM", "iCFO"):
-        label = key.replace("(PESS=", "-").rstrip(")")
+        label = r"\textbf{iCFO}" if key == "iCFO" else key.replace("(PESS=", " (PESS=")
         add(label, key, [(prospective, metric) for metric in METRICS[:5]])
 
     note = (r"All entries are percentages. Conc. and Upw. denote the concordant and upward shift "
-            r"regimes. Stop denotes early stopping. In panel C, the DLT probabilities are "
+            r"regimes. Stop denotes no-MTD stopping via dose-1 elimination, including terminal cohort elimination. In panel C, the DLT probabilities are "
             r"$(0.03,\,0.11,\,2/9,\,3/5)$ and the target MTD is $13\,\mathrm{mg/m^2}$.")
     emit("S4_ablations_extra", "Component ablations, hyperparameter sensitivity and the primary edotecarin redesign",
          "lrrrrrrr", body, note, "ablation, sensitivity, their regime summaries and trials/edotecarin_primary/prospective")

@@ -201,7 +201,7 @@ def fixed(f):
               handletextpad=0.4, frameon=False, borderaxespad=0, fontsize=9.5)
 
     ax = panel(fig, 62, 74, 183, 117, "C  PCS range across S1–S12 (%) ↑")
-    ax.set(xlim=(2, 95), xticks=[20, 40, 60, 80], ylim=(4.65, -0.85),
+    ax.set(xlim=(0, 104), xticks=[20, 40, 60, 80], ylim=(4.65, -0.85),
            xlabel="PCS across S1–S12 (%) ↑")
     method_rows(ax, compact=True)
     for j, (m, s) in enumerate(METHODS.items()):
@@ -214,6 +214,7 @@ def fixed(f):
                 ms=7.8 if m == I else 5.8, zorder=s.zorder)
         ax.plot(high, j, "|", color=s.color, mew=1.8, ms=8, zorder=8)
         pcs_label(ax, low, j, low, -5, m)
+        pcs_label(ax, high, j, high, 5, m)
     symbols = [
         Line2D([], [], color="#444444", ls="none", marker=marker, label=label,
                mfc="white" if label == "Min" else "#444444", mew=1.4)
@@ -268,13 +269,13 @@ def random_curves(f):
     ax = panel(fig, 381, 52, 130, 141, "C   Efficiency vs. safety", "Concordant PCS (%) ↑")
     ax.set(
         xlim=(17.8, 33.5),
-        ylim=(50, 63),
+        ylim=(49.5, 63),
         xticks=[18, 21, 24, 27, 30],
         yticks=[50, 53, 56, 59, 62],
     )
     ax.set_xlabel("Upward-shift overdose allocation (%) ↓", fontsize=8, x=0.42)
     ax.text(0.04, 0.96, "Better ↖", transform=ax.transAxes, va="top", color=NAVY)
-    offsets = {I: (46, 2), C: (0, -19), B: (15, 12), P: (-19, 18), R: (0, -23)}
+    offsets = {I: (46, 2), C: (0, -19), B: (15, 12), P: (-19, 18), R: (0, -27)}
     for m, s in METHODS.items():
         overdose = f["random"]["upward_shift"]["methods"][m][OVER]
         pcs = f["random"]["concordant"]["methods"][m][PCS]
@@ -308,7 +309,7 @@ def mechanism(f):
         ("iCFO-Local", "No global layer"),
         ("iCFO-Global", "No local layer"),
         ("iCFO-NoCoh", "No coherence\nguard"),
-        ("iCFO-BorrowOnlySafety", "No safety\nguard"),
+        ("iCFO-BorrowOnlySafety", "Borrow-only\nscreen"),
         ("iCFO-CurrPAVA", "Current-only\nPAVA"),
     ]
     ax.set(xlim=(-25, 11), xticks=[-20, -10, 0, 10], ylim=(4.6, -0.6),
@@ -371,10 +372,10 @@ def mechanism(f):
             r"$\pi_L=0.5$",
         ],
     )
-    fig.legend(markers, ["Overall PCS ↑", "Upward risk ↓"], frameon=False,
+    fig.legend(markers, ["Overall PCS ↑", "Upward Risk ≥ 50% ↓"], frameon=False,
                loc="center", bbox_to_anchor=(0.823, 199/(72*5.8)), handlelength=1)
 
-    ax = panel(fig, 39, 57, 218, 105, "C  Sample size & target φ = 0.20", "Mean PCS (%) ↑")
+    ax = panel(fig, 39, 57, 218, 105, r"C  Sample size & target $\phi = 0.20$", "Mean PCS (%) ↑")
     ax.set(xlim=(-0.48, 3.48), ylim=(46, 65), yticks=[50, 55, 60, 65])
     ax.grid(False, axis="x")
     ax.axvline(2.5, color="#bbbbbb", ls="--", lw=0.75)
@@ -382,7 +383,7 @@ def mechanism(f):
         f"N={n}": [f["sample_size"][f"{k} N={n}"] for k in ("S1", "S5", "S6", "S9")]
         for n in (18, 24, 30)
     }
-    groups["φ=0.20"] = [f["target_rate"][k] for k in ("P1", "P2", "P3", "P4")]
+    groups[r"$\phi=0.20$"] = [f["target_rate"][k] for k in ("P1", "P2", "P3", "P4")]
     ax.set_xticks(range(len(groups)), list(groups))
     for col, group in enumerate(groups.values()):
         for j, (m, s) in enumerate(METHODS.items()):
@@ -397,7 +398,7 @@ def mechanism(f):
                         ms=6.5 if m == I else 4.8, ecolor=s.color, elinewidth=1.1,
                         capsize=1.8, capthick=0.9, barsabove=True, zorder=s.zorder)
 
-    ax = panel(fig, 344, 57, 165, 105, "D  Time per decision ↓")
+    ax = panel(fig, 344, 57, 165, 105, "D  Mean time per decision ↓")
     quad, mcmc = "rMAP-BLRM (2D quad)", "rMAP-BLRM (MCMC)"
     rows = [
         (B, B, B, 3),
@@ -504,7 +505,7 @@ def real(r):
                 ax.text(i, -0.19, f"{c['dlt']}/3" + ("*" if c["extended"] else ""),
                         transform=ax.get_xaxis_transform(), ha="center", va="center",
                         color=NAVY, fontsize=8)
-            ax.text(-0.025, -0.19, "DLTs", transform=ax.transAxes,
+            ax.text(-0.025, -0.19, "iCFO DLTs", transform=ax.transAxes,
                     ha="right", va="center", color=NAVY, fontsize=8)
             ax.text(0.7, 16.2, "C2: iBOIN escalates", color="#923f00")
             ax.annotate("", xy=(2.5, 12), xytext=(2.25, 16.1),
