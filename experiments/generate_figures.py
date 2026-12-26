@@ -180,20 +180,26 @@ def fixed(f):
                     va="center", color=NAVY if key == I else INK,
                     weight="bold" if key == I else "normal")
 
-    ax = panel(fig, 333, 246, 178, 131, "B  Paired differences of iCFO (±1.96 MCSE)")
-    ax.title.set_x(0.30)
-    ax.set(xlim=(-25, 26), ylim=(-0.5, 4.05), xticks=range(-20, 21, 10),
-           xlabel="Paired difference (percentage points)")
+    ax = panel(fig, 343, 246, 168, 131, "B  Paired advantage of iCFO (±1.96 MCSE)")
+    ax.title.set_x(0.25)
+    ax.set(xlim=(-12.5, 25.5), ylim=(-0.5, 4.05), xticks=[-10, 0, 10, 20],
+           xlabel="Paired advantage (pp; > 0 favors iCFO)")
+    ax.xaxis.label.set_x(0.40)
+    ax.tick_params(axis="y", labelsize=9.5)
     ax.grid(False)
     ax.axvline(0, ymax=0.88, color="#555555", ls="--", lw=0.9)
-    rows = [(concordant, PCS, "Concordant\nPCS ↑"), (overall, PCS, "Overall PCS ↑"),
-            (upward, OVER, "Upward\nOver Alloc ↓"), (upward, RISK, "Upward\nRisk ≥ 50% ↓")]
-    ax.set_yticks([3, 2, 1, 0], [label for _, _, label in rows])
+    rows = [
+        (concordant, PCS, 1, "Concordant\nPCS gain"),
+        (overall, PCS, 1, "Overall\nPCS gain"),
+        (upward, OVER, -1, "Upward overdose\nreduction"),
+        (upward, RISK, -1, "Upward Risk ≥ 50%\nreduction"),
+    ]
+    ax.set_yticks([3, 2, 1, 0], [label for _, _, _, label in rows])
     for key, shift in [(C, 0.21), (P, -0.21)]:
         style = METHODS[key]
-        for j, (group, metric, _) in enumerate(rows):
+        for j, (group, metric, direction, _) in enumerate(rows):
             v = group["contrasts"][f"iCFO - {key}"][metric]
-            value, err = v["mean"], 1.96*v["mcse"]
+            value, err = direction * v["mean"], 1.96 * v["mcse"]
             y = 3-j+shift
             ax.barh(y, value, height=0.31, label=None if j else "vs. "+style.label,
                     **fill(style))
@@ -204,12 +210,35 @@ def fixed(f):
                         (value+sign*err, y), (3*sign, 0), textcoords="offset points",
                         va="center", ha="left" if sign > 0 else "right")
     ax.legend(loc="upper center", ncols=2, columnspacing=1, handlelength=1.2,
-              handletextpad=0.4, frameon=False, borderaxespad=0)
+              handletextpad=0.4, frameon=False, borderaxespad=0, fontsize=9.5)
 
-    ax = panel(fig, 37, 74, 208, 117, "C  MTD patient allocation (%) ↑", "Percent")
-    bars(ax, [(concordant, MTD), (upward, MTD)],
-         ["Concordant\n(S1–S4)", "Upward shift\n(S5–S8)"])
-    ax.set(xlim=(-0.52, 1.52), ylim=(0, 60))
+    ax = panel(fig, 37, 74, 208, 117, "C  Efficiency vs. worst-case PCS (S1–S12)",
+               "Concordant PCS (%) ↑")
+    ax.set(xlim=(12, 57), ylim=(47, 79), xticks=[15, 25, 35, 45, 55],
+           yticks=range(50, 80, 5), xlabel="Worst-case PCS across S1–S12 (%) ↑")
+    ax.annotate("Better", (55.5, 78), (49.5, 73), ha="right", color="#555555",
+                arrowprops=dict(arrowstyle="->", ls="--", color="#555555"))
+    offsets = {
+        I: (-11, -2, "right"),
+        C: (-11, -6, "right"),
+        B: (0, -11, "center"),
+        P: (-10, 6, "right"),
+        R: (10, 0, "left"),
+    }
+    for key, style in METHODS.items():
+        x = min((f["fixed"][f"S{i}"]["methods"][key][PCS] for i in range(1, 13)),
+                key=lambda v: v["mean"])
+        y = concordant["methods"][key][PCS]
+        point = (x["mean"], y["mean"])
+        ax.errorbar(*point, xerr=1.96*x["mcse"], yerr=1.96*y["mcse"],
+                    fmt=style.marker, color=style.color, mec=INK, mew=0.65,
+                    ms=8 if key == I else 5, capsize=1.4, ecolor=INK,
+                    elinewidth=0.75, barsabove=True, zorder=style.zorder)
+        dx, dy, ha = offsets[key]
+        ax.annotate(style.label, point, (dx, dy), textcoords="offset points",
+                    ha=ha, va="center", color=NAVY if key == I else INK,
+                    weight="bold" if key == I else "normal")
+
     ax = panel(fig, 292, 74, 221, 117, "D  Dynamic borrowing across S1–S12", "Borrowing weight")
     for j, l in enumerate(["Concordant", "Upward shift", "Downward/local"]):
         ax.axvspan(
@@ -290,17 +319,17 @@ def random_curves(f):
 
 
 def mechanism(f):
-    fig = page(5.5)
-    ax = panel(fig, 39, 236, 255, 133, "A   Component ablations", "Percent")
+    fig = page(5.7)
+    ax = panel(fig, 39, 250, 255, 133, "A   Component ablations", "Percent")
     d = f["ablation_regimes"]
     groups = [(d["Concordant"], PCS), (d["Upward Shift"], RISK), (d["Overall"], PCS)]
     bars(ax, groups, ["Concordant\nPCS ↑", "Upward\nrisk ≥50% ↓", "Overall\nPCS ↑"],
          styles=ABL)
     ax.set_yticks(range(0, 81, 20))
     handles = [Patch(label=s.label, **fill(s)) for s in ABL.values()]
-    fig.legend(handles=handles, loc="center", bbox_to_anchor=(0.32, 182/396),
+    fig.legend(handles=handles, loc="center", bbox_to_anchor=(0.32, 196/(72*5.7)),
                ncols=2, frameon=False, handlelength=1.5, columnspacing=1.2)
-    ax = panel(fig, 364, 236, 142, 133, "B   Sensitivity")
+    ax = panel(fig, 364, 250, 142, 133, "B   Sensitivity")
     d = f["sensitivity_regimes"]
     keys = [I, "M_max=3", "M_max=9", "pi_g=0.3", "pi_g=0.7", "pi_l=0.5"]
     markers = []
@@ -333,27 +362,26 @@ def mechanism(f):
         ],
     )
     fig.legend(markers, ["Overall PCS ↑", "Upward risk ↓"], frameon=False,
-               loc="center", bbox_to_anchor=(0.84, 192/396), handlelength=1)
-    note(fig, 435, 168, "Default (6, 0.5, 0.8)")
-    ax = panel(fig, 112, 48, 243, 94, "C   Time per decision ↓")
+               loc="center", bbox_to_anchor=(0.84, 206/(72*5.7)), handlelength=1)
+    note(fig, 435, 182, "Default (6, 0.5, 0.8)")
+    ax = panel(fig, 112, 62, 230, 94, "C   Time per decision ↓")
     quad, mcmc = "rMAP-BLRM (2D quad)", "rMAP-BLRM (MCMC)"
     rows = [
         (B, B, B, 3),
         (C, C, C, 3),
-        (I, "iCFO warm", "iCFO (cached)", 3),
+        (I, "iCFO warm", "iCFO", 3),
         (R, quad, quad, 3),
         (R, mcmc, mcmc, 2),
-        (I, "iCFO cold", "iCFO (cold)", 1),
     ]
     timing = f["timing"]
     means = {key: timing[key]["c"]["mean_ms"] for _, key, _, _ in rows}
     ax.set_xscale("log")
     ax.set(
-        xlim=(0.01, 100),
+        xlim=(0.01, 30),
         ylim=(len(rows) - 0.5, -0.5),
         xlabel="Milliseconds (log scale) ↓",
     )
-    ax.set_xticks([0.01, 0.1, 1, 10, 100], ["0.01", "0.1", "1", "10", "100"])
+    ax.set_xticks([0.01, 0.1, 1, 10], ["0.01", "0.1", "1", "10"])
     ax.set_yticks(range(len(rows)), [row[2] for row in rows], ha="right")
     ax.grid(False, axis="y")
     ax.xaxis.set_minor_locator(NullLocator())
@@ -368,18 +396,21 @@ def mechanism(f):
             va="center",
         )
     cached = means["iCFO warm"]
-    batch = f["batch_timing"]["iCFO"]
+    batch = f["batch_timing"]
     note(
-        fig, 435, 109,
-        f"Cached iCFO (C)\n{means[quad] / cached:.1f}× faster than 2D quad\n"
+        fig, 430, 127,
+        f"Steady-state iCFO (C)\n{means[quad] / cached:.1f}× faster than 2D quad\n"
         f"{means[mcmc] / cached:.0f}× faster than MCMC",
     )
-    note(fig, 435, 74, f"{batch['trials']:,} S1 trials: {batch['c_ms']:.0f} ms (iCFO)")
+    note(fig, 430, 86, f"{batch[I]['trials']:,} S1 trials (C)\n"
+         f"{batch[I]['c_ms']:.0f} ms (iCFO) vs. {batch[R]['c_ms']:.0f} ms (2D quad)")
     note(
         fig,
         259,
-        7,
-        "A–B   ±1.96 MCSE     Risk = trials with ≥50% overdosed     C   Compiled C timing (mean ms)",
+        15,
+        "A–B   ±1.96 MCSE     Risk = trials with ≥50% overdosed     C   Compiled C steady-state mean (ms)\n"
+        f"One-time universal CFO cutoff-table init: {timing['iCFO cold']['c']['mean_ms']:.1f} ms "
+        "(shared by CFO and iCFO, once per φ)",
     )
     return fig
 
