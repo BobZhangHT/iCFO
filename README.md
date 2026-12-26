@@ -2,7 +2,7 @@
 
 ## 1. Overview
 
-`icfo` implements the informative calibration-free odds (iCFO) design for phase I dose-finding and bridging clinical trials, alongside benchmark implementations of CFO, BOIN, iBOIN, iBOIN-R, and rMAP-BLRM. Every posterior concordance weight, four-state adjacent-pair weight, ordered Beta probability, and weighted PAVA selection step evaluates in closed form without MCMC.
+`icfo` implements the informative calibration-free odds (iCFO) design for phase I dose-finding and bridging clinical trials, alongside benchmark implementations of CFO, BOIN, iBOIN, iBOIN-R, and rMAP-BLRM. Posterior global-local borrowing weights and four-state adjacent-pair mixture weights evaluate in closed form without MCMC, ordered Beta probabilities are evaluated by one-dimensional log-scale numerical quadrature, and final MTD selection uses inverse-variance weighted isotonic regression (PAVA).
 
 **Interactive Browser Application (GitHub Pages):** [https://bobzhanght.github.io/iCFO/](https://bobzhanght.github.io/iCFO/)  
 The dashboard runs 100% client-side in double-precision JavaScript (zero backend server, zero patient data uploaded) and supports interim cohort decisions with uninformative CFO reference checks, multi-scenario batch operating-characteristic simulations, single-trial dynamic trajectories, final MTD selection, and protocol generation.
@@ -25,6 +25,7 @@ iCFO/
 ├── experiments/
 │   ├── run_full_simulations.py   # Fixed, random, ablation, sensitivity, and timing runs
 │   ├── real_trial_redesign.py    # Eribulin and edotecarin bridging redesigns
+│   ├── verify_propositions.py    # Numerical corroboration checks for Propositions 1-3
 │   ├── generate_figures.py       # Publication figures (PDF, color PNG, grayscale PNG)
 │   └── generate_latex_tables.py  # LaTeX tables from archived simulation JSON outputs
 ├── web/                          # Self-contained GitHub Pages browser application
@@ -93,6 +94,7 @@ Regenerate all simulation outputs, real bridging redesigns, figures, and LaTeX t
 ```bash
 python experiments/run_full_simulations.py
 python experiments/real_trial_redesign.py
+python experiments/verify_propositions.py
 python experiments/generate_figures.py
 python experiments/generate_latex_tables.py
 ```
